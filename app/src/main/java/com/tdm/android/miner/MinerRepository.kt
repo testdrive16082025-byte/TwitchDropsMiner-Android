@@ -88,6 +88,8 @@ object MinerRepository {
                 val streams = gql.fetchLiveStreamsForCampaign(camp)
                 _state.update { it.copy(channels = streams) }
                 addLog("Список каналов обновлён (${camp.gameName}): ${streams.size} онлайн.")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 addLog("Ошибка обновления каналов: ${e.message}")
             }
@@ -213,6 +215,8 @@ object MinerRepository {
                 } else {
                     addLog("Twitch пока не подтвердил получение $benefitName.")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 addLog("Ошибка при получении $benefitName: ${e.message}")
             }
@@ -235,6 +239,8 @@ object MinerRepository {
                     )
                 }
                 addLog("Загружено кампаний: ${campaigns.size} (активных с дропами: ${campaigns.count { c -> c.isActive && c.hasUnclaimedDrops }}).")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 addLog("Ошибка загрузки кампаний: ${e.message}")
             } finally {
@@ -252,134 +258,156 @@ object MinerRepository {
 
         minerJob = scope.launch {
             val gql = TwitchGqlClient(session, deviceId, ::addLog)
+            var consecutiveErrors = 0
             try {
                 addLog("Майнер запущен (${session.login}).")
                 GqlRegistry.syncFromDevilXd(TwitchAuthApi.httpClient, force = false, log = ::addLog)
 
                 var firstLoop = true
                 while (isActive) {
-                    val requestedLogin = preferredChannelLogin
-                    if (!requestedLogin.isNullOrBlank()) {
-                        preferredChannelLogin = null
-                        val curCamp = _state.value.activeCampaign
-                        val cachedStream = _state.value.channels.firstOrNull {
-                            it.channelLogin.equals(requestedLogin, ignoreCase = true)
+                    try {
+                        val requestedLogin = preferredChannelLogin
+                        if (!requestedLogin.isNullOrBlank()) {
+                            preferredChannelLogin = null
+                            val curCamp = _state.value.activeCampaign
+                            val cachedStream = _state.value.channels.firstOrNull {
+                                it.channelLogin.equals(requestedLogin, ignoreCase = true)
+                            }
+                            if (curCamp != null && cachedStream != null && curCamp.isActive && curCamp.hasUnclaimedDrops) {
+                                consecutiveErrors = 0
+                                mineStreamSession(gql, curCamp, cachedStream)
+                                continue
+                            }
                         }
-                        if (curCamp != null && cachedStream != null && curCamp.isActive && curCamp.hasUnclaimedDrops) {
-                            mineStreamSession(gql, curCamp, cachedStream)
-                            continue
-                        }
-                    }
 
-                    val cacheAgeMs = System.currentTimeMillis() - _state.value.lastCampaignsFetchMs
-                    val campaigns = if (firstLoop && _state.value.campaigns.isNotEmpty() && cacheAgeMs < 120_000L) {
-                        addLog("Использую свежий список кампаний.")
-                        _state.value.campaigns
-                    } else {
-                        _state.update { it.copy(statusText = "Загрузка кампаний...") }
-                        try {
+                        val cacheAgeMs = System.currentTimeMillis() - _state.value.lastCampaignsFetchMs
+                        val campaigns = if (firstLoop && _state.value.campaigns.isNotEmpty() && cacheAgeMs < 120_000L) {
+                            addLog("Использую свежий список кампаний.")
+                            _state.value.campaigns
+                        } else {
+                            _state.update { it.copy(statusText = "Загрузка кампаний...") }
                             val loaded = gql.fetchCampaigns()
                             _state.update {
                                 it.copy(campaigns = loaded, lastCampaignsFetchMs = System.currentTimeMillis())
                             }
                             loaded
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            addLog("Ошибка получения кампаний: ${e.message}. Повтор через 30с.")
-                            _state.update { it.copy(statusText = "Ошибка сети, повтор...") }
-                            delay(30_000)
+                        }
+                        firstLoop = false
+
+                        val claimedAny = claimReadyDrops(gql, campaigns)
+                        if (claimedAny) {
+                            val updatedAfterClaim = try {
+                                gql.fetchCampaigns()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (updatedAfterClaim != null) {
+                                _state.update {
+                                    it.copy(campaigns = updatedAfterClaim, lastCampaignsFetchMs = System.currentTimeMillis())
+                                }
+                            }
+                        }
+
+                        val orderedCampaigns = orderEligibleCampaigns(_state.value.campaigns)
+                        if (orderedCampaigns.isEmpty()) {
+                            _state.update {
+                                it.copy(
+                                    statusText = "Нет подходящих активных кампаний",
+                                    activeChannelLogin = null,
+                                    activeChannelViewers = 0,
+                                    activeGameName = null,
+                                    activeCampaign = null,
+                                    activeDrop = null,
+                                    channels = emptyList()
+                                )
+                            }
+                            consecutiveErrors = 0
+                            addLog("Нет доступных активных кампаний. Следующая проверка через 5 мин.")
+                            delay(5 * 60_000L)
                             continue
                         }
-                    }
-                    firstLoop = false
 
-                    val claimedAny = claimReadyDrops(gql, campaigns)
-                    if (claimedAny) {
-                        val updatedAfterClaim = runCatching { gql.fetchCampaigns() }.getOrNull()
-                        if (updatedAfterClaim != null) {
-                            _state.update {
-                                it.copy(campaigns = updatedAfterClaim, lastCampaignsFetchMs = System.currentTimeMillis())
+                        var selectedCampaign: DropCampaignUi? = null
+                        var selectedStream: LiveStreamCandidate? = null
+                        var foundStreams: List<LiveStreamCandidate> = emptyList()
+                        val now = System.currentTimeMillis()
+
+                        for (camp in orderedCampaigns) {
+                            val streams = try {
+                                gql.fetchLiveStreamsForCampaign(camp)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                addLog("Ошибка поиска каналов (${camp.gameName}): ${e.message}")
+                                emptyList()
                             }
-                        }
-                    }
 
-                    val orderedCampaigns = orderEligibleCampaigns(_state.value.campaigns)
-                    if (orderedCampaigns.isEmpty()) {
-                        _state.update {
-                            it.copy(
-                                statusText = "Нет подходящих активных кампаний",
-                                activeChannelLogin = null,
-                                activeGameName = null,
-                                activeCampaign = null,
-                                activeDrop = null,
-                                channels = emptyList()
-                            )
-                        }
-                        addLog("Нет доступных активных кампаний. Следующая проверка через 5 мин.")
-                        delay(5 * 60_000L)
-                        continue
-                    }
-
-                    var selectedCampaign: DropCampaignUi? = null
-                    var selectedStream: LiveStreamCandidate? = null
-                    var foundStreams: List<LiveStreamCandidate> = emptyList()
-                    val now = System.currentTimeMillis()
-
-                    for (camp in orderedCampaigns) {
-                        val streams = try {
-                            gql.fetchLiveStreamsForCampaign(camp)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            addLog("Ошибка поиска каналов (${camp.gameName}): ${e.message}")
-                            emptyList()
-                        }
-
-                        if (streams.isNotEmpty() && foundStreams.isEmpty()) {
-                            foundStreams = streams
-                        }
-
-                        for (s in streams.take(12)) {
-                            val cooldownUntil = channelCooldowns[s.channelId] ?: 0L
-                            if (cooldownUntil > now) continue
-
-                            val supported = gql.channelSupportsCampaign(s.channelId, camp.id)
-                            if (supported != false) {
-                                selectedCampaign = camp
-                                selectedStream = s
+                            if (streams.isNotEmpty() && foundStreams.isEmpty()) {
                                 foundStreams = streams
-                                break
                             }
-                            addLog("Пропуск ${s.channelLogin}: дропы кампании не активны.")
+
+                            for (s in streams.take(12)) {
+                                val cooldownUntil = channelCooldowns[s.channelId] ?: 0L
+                                if (cooldownUntil > now) continue
+
+                                val supported = gql.channelSupportsCampaign(s.channelId, camp.id)
+                                if (supported != false) {
+                                    selectedCampaign = camp
+                                    selectedStream = s
+                                    foundStreams = streams
+                                    break
+                                }
+                                addLog("Пропуск ${s.channelLogin}: дропы кампании не активны.")
+                            }
+                            if (selectedStream != null) break
                         }
-                        if (selectedStream != null) break
-                    }
 
-                    _state.update { it.copy(channels = foundStreams) }
+                        _state.update { it.copy(channels = foundStreams) }
 
-                    if (selectedCampaign == null || selectedStream == null) {
-                        val firstCamp = orderedCampaigns.first()
+                        if (selectedCampaign == null || selectedStream == null) {
+                            val firstCamp = orderedCampaigns.first()
+                            _state.update {
+                                it.copy(
+                                    statusText = "Нет стримов с дропами",
+                                    activeChannelLogin = null,
+                                    activeChannelViewers = 0,
+                                    activeGameName = firstCamp.gameName,
+                                    activeCampaign = firstCamp,
+                                    activeDrop = firstCamp.nextDrop
+                                )
+                            }
+                            consecutiveErrors = 0
+                            addLog("Сейчас нет живых стримов с активными дропами. Пауза 2 мин.")
+                            delay(2 * 60_000L)
+                            continue
+                        }
+
+                        consecutiveErrors = 0
+                        mineStreamSession(gql, selectedCampaign, selectedStream)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        consecutiveErrors++
+                        firstLoop = false
+                        val retryDelaySec = (15 * consecutiveErrors).coerceAtMost(60)
+                        val errMsg = e.message?.takeIf { it.isNotBlank() }
+                            ?: e::class.simpleName
+                            ?: "неизвестная ошибка"
+                        addLog("Ошибка майнера: $errMsg. Автоперезапуск через ${retryDelaySec}с...")
                         _state.update {
                             it.copy(
-                                statusText = "Нет стримов с дропами",
+                                statusText = "Ошибка сети, перезапуск через ${retryDelaySec}с...",
                                 activeChannelLogin = null,
-                                activeGameName = firstCamp.gameName,
-                                activeCampaign = firstCamp,
-                                activeDrop = firstCamp.nextDrop
+                                activeChannelViewers = 0
                             )
                         }
-                        addLog("Сейчас нет живых стримов с активными дропами. Пауза 2 мин.")
-                        delay(2 * 60_000L)
-                        continue
+                        delay(retryDelaySec * 1000L)
                     }
-
-                    mineStreamSession(gql, selectedCampaign, selectedStream)
                 }
             } catch (_: CancellationException) {
                 addLog("Майнер остановлен.")
-            } catch (e: Exception) {
-                addLog("Критическая ошибка майнера: ${e.message}")
             } finally {
                 switchSignal = null
                 _state.update {
@@ -479,6 +507,8 @@ object MinerRepository {
                             recordClaimedDrop(drop.benefitName, camp.gameName)
                             claimedAny = true
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         addLog("Не удалось забрать ${drop.benefitName}: ${e.message}")
                     }
@@ -600,9 +630,13 @@ object MinerRepository {
             val chunksSent = gql.sendWatchHeartbeat(playlistUrl, seenChunks)
             if (chunksSent <= 0) {
                 addLog("Поток ${stream.channelLogin} прервался, переподключение...")
-                val refreshed = gql.getLowestStreamPlaylistUrl(stream.channelLogin)
+                var refreshed = gql.getLowestStreamPlaylistUrl(stream.channelLogin)
                 if (refreshed.isNullOrBlank()) {
-                    addLog("Канал ${stream.channelLogin} оффлайн. Смена канала.")
+                    delay(3_000)
+                    refreshed = gql.getLowestStreamPlaylistUrl(stream.channelLogin)
+                }
+                if (refreshed.isNullOrBlank()) {
+                    addLog("Канал ${stream.channelLogin} недоступен или оффлайн. Смена канала.")
                     return
                 }
                 playlistUrl = refreshed
