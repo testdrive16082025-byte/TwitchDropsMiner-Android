@@ -5,6 +5,7 @@ import com.tdm.android.data.DropCampaignUi
 import com.tdm.android.data.LiveStreamCandidate
 import com.tdm.android.data.TimedDropUi
 import com.tdm.android.data.TwitchSession
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -364,6 +365,8 @@ class TwitchGqlClient(
                 }
             }
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -462,6 +465,8 @@ class TwitchGqlClient(
                 ?.get("viewerDropCampaigns").asArr()
                 ?: return false
             campaigns.any { it.asObj()?.get("id").asStr() == campaignId }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -479,49 +484,60 @@ class TwitchGqlClient(
                 currentMinutes = cur["currentMinutesWatched"].asInt() ?: 0,
                 requiredMinutes = cur["requiredMinutesWatched"].asInt() ?: 0
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
     }
 
     suspend fun getLowestStreamPlaylistUrl(channelLogin: String): String? = withContext(Dispatchers.IO) {
-        val tokenResp = runCatching {
-            gqlSingle("PlaybackAccessToken", buildJsonObject { put("login", channelLogin) })
-        }.getOrElse {
-            executeRawPlaybackTokenFallback(channelLogin)
-        }
-
-        val tokenData = tokenResp["data"].asObj()?.get("streamPlaybackAccessToken").asObj()
-            ?: return@withContext null
-        val value = tokenData["value"].asStr() ?: return@withContext null
-        val signature = tokenData["signature"].asStr() ?: return@withContext null
-
-        val encodedValue = URLEncoder.encode(value, "UTF-8")
-        val masterUrl =
-            "https://usher.ttvnw.net/api/channel/hls/$channelLogin.m3u8" +
-                "?sig=$signature&token=$encodedValue"
-
-        val masterReq = Request.Builder()
-            .url(masterUrl)
-            .header("User-Agent", GqlRegistry.androidUserAgent)
-            .get()
-            .build()
-
-        client.newCall(masterReq).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                log("Usher HTTP ${resp.code} для $channelLogin")
-                return@withContext null
+        try {
+            val tokenResp = try {
+                gqlSingle("PlaybackAccessToken", buildJsonObject { put("login", channelLogin) })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                executeRawPlaybackTokenFallback(channelLogin)
             }
-            if (body.trimStart().startsWith("{") || body.trimStart().startsWith("[")) {
-                log("Поток $channelLogin недоступен: ${body.take(120)}")
-                return@withContext null
+
+            val tokenData = tokenResp["data"].asObj()?.get("streamPlaybackAccessToken").asObj()
+                ?: return@withContext null
+            val value = tokenData["value"].asStr() ?: return@withContext null
+            val signature = tokenData["signature"].asStr() ?: return@withContext null
+
+            val encodedValue = URLEncoder.encode(value, "UTF-8")
+            val masterUrl =
+                "https://usher.ttvnw.net/api/channel/hls/$channelLogin.m3u8" +
+                    "?sig=$signature&token=$encodedValue"
+
+            val masterReq = Request.Builder()
+                .url(masterUrl)
+                .header("User-Agent", GqlRegistry.androidUserAgent)
+                .get()
+                .build()
+
+            client.newCall(masterReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    log("Usher HTTP ${resp.code} для $channelLogin")
+                    return@withContext null
+                }
+                if (body.trimStart().startsWith("{") || body.trimStart().startsWith("[")) {
+                    log("Поток $channelLogin недоступен: ${body.take(120)}")
+                    return@withContext null
+                }
+                val variantUrls = body.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.startsWith("http") }
+                    .toList()
+                variantUrls.lastOrNull()
             }
-            val variantUrls = body.lineSequence()
-                .map { it.trim() }
-                .filter { it.startsWith("http") }
-                .toList()
-            variantUrls.lastOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("Ошибка получения потока $channelLogin: ${e.message ?: e::class.simpleName}")
+            null
         }
     }
 
@@ -597,6 +613,8 @@ class TwitchGqlClient(
             if (seenChunks.size > 200) seenChunks.clear()
             seenChunks.addAll(chunks)
             toSend.size
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             -1
         }
