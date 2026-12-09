@@ -3,22 +3,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Рукоять -->
+    <!-- Фирменный силуэт и тень Twitch Glitch -->
     <path
-        android:pathData="M32,76 L63,41"
-        android:strokeWidth="6.5"
-        android:strokeColor="#D4D4D8"
-        android:strokeLineCap="round" />
-    <!-- Крепление -->
+        android:fillColor="#FF0E0E10"
+        android:pathData="M41.75,29.5 L33,38.25 L33,69.75 L43.5,69.75 L43.5,78.5 L52.25,69.75 L59.25,69.75 L75,54 L75,29.5 Z" />
+    <!-- Внутренняя белая часть -->
     <path
-        android:fillColor="#772CE8"
-        android:pathData="M56,37 L67,38 L69,48 L58,47 Z" />
-    <!-- Лезвие фиолетовой кирки -->
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M71.5,52.25 L64.5,59.25 L57.5,59.25 L51.375,65.375 L51.375,59.25 L43.5,59.25 L43.5,33 L71.5,33 Z" />
+    <!-- Левый глаз -->
     <path
-        android:fillColor="#9146FF"
-        android:pathData="M34,28 Q68,26 80,74 Q60,40 34,28 Z" />
-    <!-- Блик -->
+        android:fillColor="#FF0E0E10"
+        android:pathData="M53.125,40 L56.625,40 L56.625,50.5 L53.125,50.5 Z" />
+    <!-- Правый глаз -->
     <path
-        android:fillColor="#BF94FF"
-        android:pathData="M38,29 Q64,30 75,65 Q61,39 38,29 Z" />
+        android:fillColor="#FF0E0E10"
+        android:pathData="M62.75,40 L66.25,40 L66.25,50.5 L62.75,50.5 Z" />
 </vector>
