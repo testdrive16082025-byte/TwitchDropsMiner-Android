@@ -12,15 +12,23 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,7 +39,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-@OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun TwitchLoginScreen(
@@ -75,176 +82,275 @@ fun TwitchLoginScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text("Вход в Twitch", fontSize = 17.sp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF08080C))
+    ) {
+        // Фоновое неоновое свечение под полупрозрачной шапкой
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF9146FF).copy(alpha = 0.28f),
+                            Color(0xFF6D28D9).copy(alpha = 0.10f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            // Стеклянная верхняя панель с закруглениями
+            Surface(
+                color = Color(0xAA161621),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(
+                    1.dp,
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.18f),
+                            Color.White.copy(alpha = 0.05f)
+                        )
+                    )
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = Color.White.copy(alpha = 0.07f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            IconButton(onClick = onCancel) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Закрыть",
+                                    tint = Color(0xFFEFEFF1),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Вход в Twitch",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFEFEFF1)
+                            )
                             Text(
                                 text = currentUrl,
                                 fontSize = 11.sp,
-                                color = Color(0xFFADADB8),
+                                color = Color(0xFFA1A1B5),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onCancel) {
-                            Icon(Icons.Default.Close, contentDescription = "Закрыть")
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = {
-                                val wv = webViewRef ?: return@IconButton
-                                desktopMode = !desktopMode
-                                wv.settings.userAgentString =
-                                    if (desktopMode) DESKTOP_USER_AGENT else defaultMobileUa
-                                pageError = null
-                                wv.loadUrl(TwitchAuthApi.OAUTH_AUTHORIZE_URL)
-                            }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Surface(
+                            color = if (desktopMode) Color(0xFF9146FF).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.07f),
+                            shape = CircleShape,
+                            border = if (desktopMode) BorderStroke(1.dp, Color(0xFFBF94FF).copy(alpha = 0.5f)) else null,
+                            modifier = Modifier.size(38.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Computer,
-                                contentDescription = "ПК-версия",
-                                tint = if (desktopMode) Color(0xFFBF94FF) else Color(0xFFEFEFF1)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                pageError = null
-                                webViewRef?.reload()
+                            IconButton(
+                                onClick = {
+                                    val wv = webViewRef ?: return@IconButton
+                                    desktopMode = !desktopMode
+                                    wv.settings.userAgentString =
+                                        if (desktopMode) DESKTOP_USER_AGENT else defaultMobileUa
+                                    pageError = null
+                                    wv.loadUrl(TwitchAuthApi.OAUTH_AUTHORIZE_URL)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Computer,
+                                    contentDescription = "ПК-версия",
+                                    tint = if (desktopMode) Color(0xFFBF94FF) else Color(0xFFEFEFF1),
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Обновить")
                         }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color(0xFF18181B),
-                        titleContentColor = Color(0xFFEFEFF1),
-                        navigationIconContentColor = Color(0xFFEFEFF1),
-                        actionIconContentColor = Color(0xFFEFEFF1)
-                    )
-                )
-                if (loadProgress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { loadProgress / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = Color(0xFF9146FF)
-                    )
-                }
-                if (pageError != null) {
-                    Surface(color = Color(0xFF3A161D), modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = pageError.orEmpty(),
-                            color = Color(0xFFFF8A9B),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Surface(
+                            color = Color.White.copy(alpha = 0.07f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    pageError = null
+                                    webViewRef?.reload()
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Обновить",
+                                    tint = Color(0xFFEFEFF1),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (loadProgress in 1..99) {
+                        LinearProgressIndicator(
+                            progress = { loadProgress / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .padding(bottom = 8.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = Color(0xFFBF94FF),
+                            trackColor = Color.White.copy(alpha = 0.08f)
                         )
                     }
                 }
             }
-        },
-        containerColor = Color(0xFF0E0E10)
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .imePadding()
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context ->
-                    WebView(context).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        setBackgroundColor(android.graphics.Color.parseColor("#0E0E10"))
 
-                        defaultMobileUa = settings.userAgentString.replace("; wv", "")
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        settings.javaScriptCanOpenWindowsAutomatically = true
-                        settings.setSupportMultipleWindows(false)
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        settings.userAgentString = defaultMobileUa
-
-                        val cookieManager = CookieManager.getInstance()
-                        cookieManager.setAcceptCookie(true)
-                        cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                loadProgress = newProgress
-                            }
-                        }
-
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val url = request?.url?.toString()
-                                if (checkUrl(url)) return true
-                                if (url != null && !url.startsWith("http://") && !url.startsWith("https://")) {
-                                    return true
-                                }
-                                return false
-                            }
-
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                if (!url.isNullOrBlank()) currentUrl = url
-                                canGoBack = view?.canGoBack() == true
-                                pageError = null
-                                checkUrl(url)
-                            }
-
-                            override fun doUpdateVisitedHistory(
-                                view: WebView?,
-                                url: String?,
-                                isReload: Boolean
-                            ) {
-                                if (!url.isNullOrBlank()) currentUrl = url
-                                canGoBack = view?.canGoBack() == true
-                                checkUrl(url)
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                if (!url.isNullOrBlank()) currentUrl = url
-                                canGoBack = view?.canGoBack() == true
-                                checkUrl(url)
-                            }
-
-                            override fun onReceivedError(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                                error: WebResourceError?
-                            ) {
-                                if (request?.isForMainFrame == true) {
-                                    pageError = "Ошибка загрузки: ${error?.description ?: "неизвестно"}"
-                                }
-                            }
-                        }
-
-                        webViewRef = this
-                        loadUrl(TwitchAuthApi.OAUTH_AUTHORIZE_URL)
-                    }
-                },
-                onRelease = { webView ->
-                    webView.stopLoading()
-                    webView.destroy()
+            if (pageError != null) {
+                Surface(
+                    color = Color(0xBB3A161D),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color(0xFFFF8A9B).copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 8.dp)
+                ) {
+                    Text(
+                        text = pageError.orEmpty(),
+                        color = Color(0xFFFF9AA8),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
                 }
-            )
+            }
+
+            Surface(
+                color = Color(0xFF0E0E13),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp)
+                    .clip(RoundedCornerShape(24.dp))
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        WebView(context).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(android.graphics.Color.parseColor("#0E0E13"))
+
+                            defaultMobileUa = settings.userAgentString.replace("; wv", "")
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.databaseEnabled = true
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            settings.setSupportMultipleWindows(false)
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            settings.userAgentString = defaultMobileUa
+
+                            val cookieManager = CookieManager.getInstance()
+                            cookieManager.setAcceptCookie(true)
+                            cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    loadProgress = newProgress
+                                }
+                            }
+
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val url = request?.url?.toString()
+                                    if (checkUrl(url)) return true
+                                    if (url != null && !url.startsWith("http://") && !url.startsWith("https://")) {
+                                        return true
+                                    }
+                                    return false
+                                }
+
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    if (!url.isNullOrBlank()) currentUrl = url
+                                    canGoBack = view?.canGoBack() == true
+                                    pageError = null
+                                    checkUrl(url)
+                                }
+
+                                override fun doUpdateVisitedHistory(
+                                    view: WebView?,
+                                    url: String?,
+                                    isReload: Boolean
+                                ) {
+                                    if (!url.isNullOrBlank()) currentUrl = url
+                                    canGoBack = view?.canGoBack() == true
+                                    checkUrl(url)
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    if (!url.isNullOrBlank()) currentUrl = url
+                                    canGoBack = view?.canGoBack() == true
+                                    checkUrl(url)
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        pageError = "Ошибка загрузки: ${error?.description ?: "неизвестно"}"
+                                    }
+                                }
+                            }
+
+                            webViewRef = this
+                            loadUrl(TwitchAuthApi.OAUTH_AUTHORIZE_URL)
+                        }
+                    },
+                    onRelease = { webView ->
+                        webView.stopLoading()
+                        webView.destroy()
+                    }
+                )
+            }
         }
     }
 }
