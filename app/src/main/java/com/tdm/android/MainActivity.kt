@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
 private val TwitchPurple = Color(0xFF9146FF)
 private val TwitchPurpleLight = Color(0xFFBF94FF)
 private val TwitchPurpleDeep = Color(0xFF6D28D9)
-private val ObsidianBg = Color(0xFF130B22)
+private val ObsidianBg = Color(0xFF150B27)
 private val GlassSurface = Color(0x881B1230)
 private val GlassSurfaceStrong = Color(0xCC160F26)
 private val EmeraldLive = Color(0xFF00E676)
@@ -135,53 +135,48 @@ fun TwitchMinerTheme(content: @Composable () -> Unit) {
 
 @Composable
 private fun AmbientBackdrop(content: @Composable BoxScope.() -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF1D1036),
-                        Color(0xFF150C28),
-                        Color(0xFF140B26),
-                        Color(0xFF1D1036)
+                        Color(0xFF21113D),
+                        Color(0xFF170D2B),
+                        Color(0xFF150B27),
+                        Color(0xFF1F103A)
                     )
                 )
             )
-    ) {
-        // Верхнее фиолетовое свечение
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(400.dp)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            TwitchPurple.copy(alpha = 0.28f),
-                            TwitchPurpleDeep.copy(alpha = 0.14f),
-                            Color.Transparent
-                        ),
-                        radius = 900f
-                    )
-                )
-        )
-        // Плавное фиолетовое свечение в центре и внизу
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(440.dp)
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            TwitchPurple.copy(alpha = 0.24f),
-                            TwitchPurpleDeep.copy(alpha = 0.12f),
-                            Color.Transparent
-                        ),
-                        radius = 950f
-                    )
-                )
-        )
+
+            val glowRadius = size.width * 0.95f
+            val topCenter = Offset(size.width * 0.5f, size.height * 0.12f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        TwitchPurple.copy(alpha = 0.24f),
+                        Color.Transparent
+                    ),
+                    center = topCenter,
+                    radius = glowRadius
+                ),
+                radius = glowRadius,
+                center = topCenter
+            )
+
+            val bottomCenter = Offset(size.width * 0.5f, size.height * 0.88f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        TwitchPurple.copy(alpha = 0.20f),
+                        Color.Transparent
+                    ),
+                    center = bottomCenter,
+                    radius = glowRadius
+                ),
+                radius = glowRadius,
+                center = bottomCenter
+            )
+        }
         content()
     }
 }
