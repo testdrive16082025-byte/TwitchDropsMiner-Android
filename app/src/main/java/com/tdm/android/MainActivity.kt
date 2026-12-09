@@ -10,54 +10,70 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.CookieManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.BatteryAlert
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.OpenInNew
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -82,6 +98,10 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         MinerRepository.initPreferences(applicationContext)
         setContent {
             TwitchMinerTheme {
@@ -91,18 +111,196 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private val TwitchPurple = Color(0xFF9146FF)
+private val TwitchPurpleLight = Color(0xFFBF94FF)
+private val TwitchPurpleDeep = Color(0xFF6D28D9)
+private val ObsidianBg = Color(0xFF08080D)
+private val GlassSurface = Color(0x99161622)
+private val GlassSurfaceStrong = Color(0xCC13131E)
+private val EmeraldLive = Color(0xFF00E676)
+
 @Composable
 fun TwitchMinerTheme(content: @Composable () -> Unit) {
     val colors = darkColorScheme(
-        primary = Color(0xFF9146FF),
-        secondary = Color(0xFFBF94FF),
-        background = Color(0xFF0E0E10),
-        surface = Color(0xFF18181B),
+        primary = TwitchPurple,
+        secondary = TwitchPurpleLight,
+        background = ObsidianBg,
+        surface = Color(0xFF14141E),
         onPrimary = Color.White,
         onBackground = Color(0xFFEFEFF1),
         onSurface = Color(0xFFEFEFF1)
     )
     MaterialTheme(colorScheme = colors, content = content)
+}
+
+@Composable
+private fun AmbientBackdrop(content: @Composable BoxScope.() -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+    ) {
+        // Мягкое верхнее фиолетовое свечение для глубины эффекта прозрачности
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            TwitchPurple.copy(alpha = 0.25f),
+                            TwitchPurpleDeep.copy(alpha = 0.10f),
+                            Color.Transparent
+                        ),
+                        radius = 750f
+                    )
+                )
+        )
+        // Нижнее свечение под плавающей панелью навигации
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF5B21B6).copy(alpha = 0.20f),
+                            Color(0xFF00E676).copy(alpha = 0.05f),
+                            Color.Transparent
+                        ),
+                        radius = 700f
+                    )
+                )
+        )
+        content()
+    }
+}
+
+@Composable
+private fun GlassCard(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 22.dp,
+    containerColor: Color = GlassSurface,
+    borderColor: Color? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val border = if (borderColor != null) {
+        BorderStroke(1.dp, borderColor)
+    } else {
+        BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.17f),
+                    Color.White.copy(alpha = 0.04f)
+                )
+            )
+        )
+    }
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(cornerRadius),
+        border = border,
+        modifier = modifier
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun GlassProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    height: Dp = 8.dp,
+    fillColors: List<Color> = listOf(Color(0xFF00E676), Color(0xFF00BFA5))
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.08f))
+    ) {
+        if (clamped > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(clamped)
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(fillColors))
+            )
+        }
+    }
+}
+
+@Composable
+private fun TwitchGlitchBadge(
+    size: Dp = 38.dp,
+    cornerRadius: Dp = 12.dp
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(
+                Brush.linearGradient(
+                    listOf(TwitchPurple, TwitchPurpleDeep)
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        TwitchGlitchVector(
+            modifier = Modifier.size(size * 0.56f)
+        )
+    }
+}
+
+@Composable
+private fun TwitchGlitchVector(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 28f
+
+        val outer = Path().apply {
+            moveTo(5f * sx, 0f)
+            lineTo(0f, 5f * sy)
+            lineTo(0f, 23f * sy)
+            lineTo(6f * sx, 23f * sy)
+            lineTo(6f * sx, 28f * sy)
+            lineTo(11f * sx, 23f * sy)
+            lineTo(15f * sx, 23f * sy)
+            lineTo(24f * sx, 14f * sy)
+            lineTo(24f * sx, 0f)
+            close()
+        }
+        drawPath(outer, color = Color(0xFF0E0E10))
+
+        val face = Path().apply {
+            moveTo(22f * sx, 13f * sy)
+            lineTo(18f * sx, 17f * sy)
+            lineTo(14f * sx, 17f * sy)
+            lineTo(10.5f * sx, 20.5f * sy)
+            lineTo(10.5f * sx, 17f * sy)
+            lineTo(6f * sx, 17f * sy)
+            lineTo(6f * sx, 2f * sy)
+            lineTo(22f * sx, 2f * sy)
+            close()
+        }
+        drawPath(face, color = Color.White)
+
+        drawRect(
+            color = Color(0xFF0E0E10),
+            topLeft = Offset(11.5f * sx, 6f * sy),
+            size = Size(2f * sx, 6f * sy)
+        )
+        drawRect(
+            color = Color(0xFF0E0E10),
+            topLeft = Offset(17f * sx, 6f * sy),
+            size = Size(2f * sx, 6f * sy)
+        )
+    }
 }
 
 private sealed interface AuthUiState {
@@ -185,7 +383,7 @@ fun AppRoot() {
 
     when (val state = uiState) {
         AuthUiState.Checking, AuthUiState.Validating -> {
-            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            AmbientBackdrop {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -193,12 +391,29 @@ fun AppRoot() {
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    CircularProgressIndicator(color = Color(0xFF9146FF))
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = if (state == AuthUiState.Checking) "Проверка сессии..." else "Проверка токена...",
-                        color = Color(0xFFEFEFF1)
-                    )
+                    GlassCard(
+                        cornerRadius = 26.dp,
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            TwitchGlitchBadge(size = 56.dp, cornerRadius = 18.dp)
+                            Spacer(modifier = Modifier.height(18.dp))
+                            CircularProgressIndicator(
+                                color = TwitchPurpleLight,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = if (state == AuthUiState.Checking) "Проверка сессии..." else "Проверка токена...",
+                                fontSize = 14.sp,
+                                color = Color(0xFFEFEFF1)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -239,20 +454,22 @@ fun AppRoot() {
         var manualToken by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showManualDialog = false },
-            containerColor = Color(0xFF18181B),
-            title = { Text("Ручной ввод auth-token") },
+            containerColor = Color(0xEE161622),
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("Ручной ввод auth-token", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     Text(
                         text = "Вставьте токен доступа (без слова OAuth):",
                         fontSize = 13.sp,
-                        color = Color(0xFFADADB8)
+                        color = Color(0xFFA1A1B5)
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = manualToken,
                         onValueChange = { manualToken = it },
                         singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -263,7 +480,8 @@ fun AppRoot() {
                         showManualDialog = false
                         verifyAndSaveToken(manualToken)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9146FF))
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = TwitchPurple)
                 ) {
                     Text("Проверить")
                 }
@@ -281,77 +499,209 @@ private fun LoginWelcomeView(
     onLoginClick: () -> Unit,
     onManualTokenClick: () -> Unit
 ) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    AmbientBackdrop {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(20.dp),
+                .padding(22.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            TwitchGlitchBadge(size = 74.dp, cornerRadius = 22.dp)
+            Spacer(modifier = Modifier.height(18.dp))
             Text(
                 text = "Twitch Drops Miner",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFFBF94FF)
+                fontSize = 26.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFFEFEFF1)
             )
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Автоматический сбор дропов в фоне",
+                fontSize = 13.sp,
+                color = Color(0xFFA1A1B5)
+            )
+            Spacer(modifier = Modifier.height(22.dp))
 
             if (errorMessage != null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF3A161D)),
-                    shape = RoundedCornerShape(12.dp),
+                Surface(
+                    color = Color(0xBB3A161D),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, Color(0xFFFF8A9B).copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 14.dp)
                 ) {
                     Text(
                         text = errorMessage,
-                        color = Color(0xFFFF8A9B),
+                        color = Color(0xFFFF9AA8),
                         fontSize = 13.sp,
                         modifier = Modifier.padding(14.dp)
                     )
                 }
             }
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF18181B)),
-                shape = RoundedCornerShape(16.dp),
+            GlassCard(
+                cornerRadius = 26.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Person,
-                        contentDescription = null,
-                        tint = Color(0xFF9146FF),
-                        modifier = Modifier.size(44.dp)
+                    Text(
+                        text = "Вход не выполнен",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFEFEFF1)
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text("Вход не выполнен", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Авторизуйтесь в аккаунте Twitch, чтобы отслеживать кампании и собирать награды",
+                        fontSize = 12.sp,
+                        color = Color(0xFFA1A1B5),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(20.dp))
                     Button(
                         onClick = onLoginClick,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9146FF))
+                            .height(50.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TwitchPurple)
                     ) {
-                        Text("Войти через Twitch", fontWeight = FontWeight.SemiBold)
+                        Text("Войти через Twitch", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = onManualTokenClick,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                     ) {
-                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Ввести токен вручную")
+                        Text("Ввести токен вручную", fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class BottomNavTab(
+    val title: String,
+    val icon: ImageVector,
+    val badgeCount: Int = 0
+)
+
+@Composable
+private fun TelegramBottomBar(
+    selectedTab: Int,
+    channelsCount: Int,
+    onSelectTab: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tabs = listOf(
+        BottomNavTab("Главная", Icons.Rounded.Home),
+        BottomNavTab("Дропсы", Icons.Rounded.CardGiftcard),
+        BottomNavTab("Каналы", Icons.Rounded.LiveTv, badgeCount = channelsCount),
+        BottomNavTab("Приоритет", Icons.Rounded.Star)
+    )
+
+    Surface(
+        color = GlassSurfaceStrong,
+        shape = RoundedCornerShape(28.dp),
+        shadowElevation = 18.dp,
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.22f),
+                    Color.White.copy(alpha = 0.06f)
+                )
+            )
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEachIndexed { index, tab ->
+                val selected = selectedTab == index
+                val pillBg by animateColorAsState(
+                    targetValue = if (selected) TwitchPurple.copy(alpha = 0.26f) else Color.Transparent,
+                    animationSpec = tween(220),
+                    label = "pillBg"
+                )
+                val contentTint by animateColorAsState(
+                    targetValue = if (selected) TwitchPurpleLight else Color(0xFF9898AD),
+                    animationSpec = tween(220),
+                    label = "contentTint"
+                )
+
+                Surface(
+                    color = pillBg,
+                    shape = RoundedCornerShape(22.dp),
+                    border = if (selected) BorderStroke(1.dp, TwitchPurpleLight.copy(alpha = 0.28f)) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onSelectTab(index) }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.title,
+                                tint = contentTint,
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp)
+                                    .size(22.dp)
+                            )
+                            if (tab.badgeCount > 0) {
+                                Surface(
+                                    color = if (selected) TwitchPurple else Color(0xFF2D2D3D),
+                                    shape = CircleShape
+                                ) {
+                                    Text(
+                                        text = if (tab.badgeCount > 99) "99+" else tab.badgeCount.toString(),
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = tab.title,
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = contentTint,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -378,7 +728,6 @@ private fun MinerDashboard(
         pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 
-    // Автоматический запуск майнера при входе в приложение
     LaunchedEffect(session.userId) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -397,139 +746,151 @@ private fun MinerDashboard(
         }
     }
 
-    Scaffold(
-        containerColor = Color(0xFF0E0E10),
-        topBar = {
-            Surface(color = Color(0xFF18181B)) {
-                Column(
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    AmbientBackdrop {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+            ) {
+                // Плавающая стеклянная верхняя панель
+                GlassCard(
+                    cornerRadius = 22.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        TwitchGlitchBadge(size = 38.dp, cornerRadius = 12.dp)
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Twitch Drops Miner",
-                                fontSize = 18.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFBF94FF)
+                                color = Color(0xFFEFEFF1),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${session.login} • Забрано: ${minerState.claimedSessionCount} (всего: ${minerState.totalClaimedAllTime})",
                                 fontSize = 11.sp,
-                                color = Color(0xFFADADB8),
+                                color = Color(0xFFA1A1B5),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Row {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = Color.White.copy(alpha = 0.07f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(38.dp)
+                        ) {
                             IconButton(
                                 onClick = { MinerRepository.refreshCampaignsOnce(context, session) },
                                 enabled = !minerState.isRefreshing
                             ) {
-                                Icon(Icons.Default.Refresh, contentDescription = "Обновить", tint = Color(0xFFEFEFF1))
-                            }
-                            IconButton(onClick = { showSettingsDialog = true }) {
-                                Icon(Icons.Default.Settings, contentDescription = "Настройки", tint = Color(0xFFEFEFF1))
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Обновить",
+                                    tint = if (minerState.isRefreshing) Color(0xFF6B6B80) else Color(0xFFEFEFF1),
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
-                    }
-
-                    val tabTitles = listOf(
-                        "Главная",
-                        "Дропсы",
-                        "Каналы (${minerState.channels.size})",
-                        "Приоритет"
-                    )
-                    TabRow(
-                        selectedTabIndex = selectedTab,
-                        containerColor = Color(0xFF18181B),
-                        contentColor = Color(0xFFBF94FF)
-                    ) {
-                        tabTitles.forEachIndexed { idx, title ->
-                            Tab(
-                                selected = selectedTab == idx,
-                                onClick = { selectedTab = idx }
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 2.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = title,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        color = if (selectedTab == idx) Color(0xFFBF94FF) else Color(0xFFADADB8)
-                                    )
-                                }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = Color.White.copy(alpha = 0.07f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            IconButton(onClick = { showSettingsDialog = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Настройки",
+                                    tint = Color(0xFFEFEFF1),
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
                 }
-            }
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when (selectedTab) {
-                0 -> MainPcStyleTab(
-                    minerState = minerState,
-                    isBatteryOptimized = isBatteryOptimized,
-                    onDisableBatteryOpt = {
-                        val intent = Intent(
-                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            Uri.parse("package:${context.packageName}")
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    when (selectedTab) {
+                        0 -> MainPcStyleTab(
+                            minerState = minerState,
+                            isBatteryOptimized = isBatteryOptimized,
+                            bottomClearance = navBottomPadding + 88.dp,
+                            onDisableBatteryOpt = {
+                                val intent = Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                runCatching { context.startActivity(intent) }
+                            }
                         )
-                        runCatching { context.startActivity(intent) }
+
+                        1 -> InventoryTab(
+                            campaigns = minerState.campaigns,
+                            priorityGames = minerState.priorityGames,
+                            excludedGames = minerState.excludedGames,
+                            selectedFilter = minerState.lastDropsFilter,
+                            isRefreshing = minerState.isRefreshing,
+                            bottomClearance = navBottomPadding + 92.dp,
+                            onSelectFilter = { MinerRepository.setLastDropsFilter(it) },
+                            onTogglePriority = { MinerRepository.togglePriorityGame(it) },
+                            onToggleExclude = { MinerRepository.toggleExcludedGame(it) },
+                            onManualClaim = { instanceId, benefitName, gameName ->
+                                MinerRepository.manualClaimDrop(context, session, instanceId, benefitName, gameName)
+                            },
+                            onOpenLink = { url ->
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            }
+                        )
+
+                        2 -> ChannelsTab(
+                            minerState = minerState,
+                            bottomClearance = navBottomPadding + 92.dp,
+                            onRefreshChannels = { MinerRepository.refreshActiveChannels(context, session) },
+                            onSwitchChannel = { login -> MinerRepository.switchToChannel(login) }
+                        )
+
+                        3 -> PrioritiesTab(
+                            campaigns = minerState.campaigns,
+                            priorityGames = minerState.priorityGames,
+                            excludedGames = minerState.excludedGames,
+                            priorityMode = minerState.priorityMode,
+                            bottomClearance = navBottomPadding + 92.dp,
+                            onSelectMode = { MinerRepository.setPriorityMode(it) },
+                            onAddPriority = { MinerRepository.addPriorityGame(it) },
+                            onAddExcluded = { MinerRepository.addExcludedGame(it) },
+                            onMove = { idx, delta -> MinerRepository.movePriorityGame(idx, delta) },
+                            onRemovePriority = { MinerRepository.togglePriorityGame(it) },
+                            onRemoveExcluded = { MinerRepository.toggleExcludedGame(it) }
+                        )
                     }
-                )
-
-                1 -> InventoryTab(
-                    campaigns = minerState.campaigns,
-                    priorityGames = minerState.priorityGames,
-                    excludedGames = minerState.excludedGames,
-                    selectedFilter = minerState.lastDropsFilter,
-                    isRefreshing = minerState.isRefreshing,
-                    onSelectFilter = { MinerRepository.setLastDropsFilter(it) },
-                    onTogglePriority = { MinerRepository.togglePriorityGame(it) },
-                    onToggleExclude = { MinerRepository.toggleExcludedGame(it) },
-                    onManualClaim = { instanceId, benefitName, gameName ->
-                        MinerRepository.manualClaimDrop(context, session, instanceId, benefitName, gameName)
-                    },
-                    onOpenLink = { url ->
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                    }
-                )
-
-                2 -> ChannelsTab(
-                    minerState = minerState,
-                    onRefreshChannels = { MinerRepository.refreshActiveChannels(context, session) },
-                    onSwitchChannel = { login -> MinerRepository.switchToChannel(login) }
-                )
-
-                3 -> PrioritiesTab(
-                    campaigns = minerState.campaigns,
-                    priorityGames = minerState.priorityGames,
-                    excludedGames = minerState.excludedGames,
-                    priorityMode = minerState.priorityMode,
-                    onSelectMode = { MinerRepository.setPriorityMode(it) },
-                    onAddPriority = { MinerRepository.addPriorityGame(it) },
-                    onAddExcluded = { MinerRepository.addExcludedGame(it) },
-                    onMove = { idx, delta -> MinerRepository.movePriorityGame(idx, delta) },
-                    onRemovePriority = { MinerRepository.togglePriorityGame(it) },
-                    onRemoveExcluded = { MinerRepository.toggleExcludedGame(it) }
-                )
+                }
             }
+
+            // Нижняя панель переключения вкладок в стиле Telegram
+            TelegramBottomBar(
+                selectedTab = selectedTab,
+                channelsCount = minerState.channels.size,
+                onSelectTab = { selectedTab = it },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 
@@ -560,96 +921,119 @@ private fun MinerDashboard(
 private fun MainPcStyleTab(
     minerState: MinerUiState,
     isBatteryOptimized: Boolean,
+    bottomClearance: Dp,
     onDisableBatteryOpt: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp),
+            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Статус майнера (без кнопки Старт/Стоп — работает автоматически)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF18181B)),
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, Color(0xFF2B2B33)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+        GlassCard(cornerRadius = 22.dp, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = minerState.statusText,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (minerState.isRunning) Color(0xFF00E676) else Color(0xFFEFEFF1),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(if (minerState.isRunning) EmeraldLive else Color(0xFF71717A))
                         )
-                        if (!minerState.activeGameName.isNullOrBlank()) {
-                            val viewersText = if (minerState.activeChannelViewers > 0) {
-                                " • ${minerState.activeChannelViewers} зрит."
-                            } else ""
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
                             Text(
-                                text = "${minerState.activeGameName}$viewersText",
-                                fontSize = 12.sp,
-                                color = Color(0xFFBF94FF)
+                                text = minerState.statusText,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (minerState.isRunning) EmeraldLive else Color(0xFFEFEFF1),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            if (!minerState.activeGameName.isNullOrBlank()) {
+                                val viewersText = if (minerState.activeChannelViewers > 0) {
+                                    " • ${minerState.activeChannelViewers} зрит."
+                                } else ""
+                                Text(
+                                    text = "${minerState.activeGameName}$viewersText",
+                                    fontSize = 12.sp,
+                                    color = TwitchPurpleLight,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
                     Surface(
-                        color = Color(0xFF25252D),
-                        shape = RoundedCornerShape(8.dp)
+                        color = TwitchPurple.copy(alpha = 0.22f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, TwitchPurpleLight.copy(alpha = 0.30f))
                     ) {
                         Text(
                             text = minerState.priorityMode.title,
                             fontSize = 11.sp,
-                            color = Color(0xFFBF94FF),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            fontWeight = FontWeight.Medium,
+                            color = TwitchPurpleLight,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
 
                 if (isBatteryOptimized) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    TextButton(
-                        onClick = onDisableBatteryOpt,
-                        contentPadding = PaddingValues(0.dp)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = Color(0x33FFCA28),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0x66FFCA28)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onDisableBatteryOpt)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.BatteryAlert,
-                            contentDescription = null,
-                            tint = Color(0xFFFFCA28),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Отключить контроль батареи для фона",
-                            fontSize = 12.sp,
-                            color = Color(0xFFFFCA28)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BatteryAlert,
+                                contentDescription = null,
+                                tint = Color(0xFFFFCA28),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Отключить контроль батареи для фона",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFFFCA28)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Блок Campaign Progress + Drop Progress
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF18181B)),
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, Color(0xFF2B2B33)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        GlassCard(cornerRadius = 22.dp, modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
-                    text = "Прогресс кампании",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFADADB8)
+                    text = "ПРОГРЕСС КАМПАНИИ",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    color = Color(0xFF9898AD)
                 )
 
                 val camp = minerState.activeCampaign
@@ -657,7 +1041,7 @@ private fun MainPcStyleTab(
                     val campPct = camp.campaignProgressFraction * 100f
                     Text(
                         text = "${camp.gameName} — ${camp.name}",
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFFEFEFF1),
                         maxLines = 1,
@@ -676,22 +1060,19 @@ private fun MainPcStyleTab(
                                 camp.totalDropsCount
                             ),
                             fontSize = 12.sp,
-                            color = Color(0xFF00E676)
+                            fontWeight = FontWeight.SemiBold,
+                            color = EmeraldLive
                         )
                         Text(
                             text = "осталось ${formatMinutesAsClock(camp.campaignRemainingMinutes)}",
                             fontSize = 12.sp,
-                            color = Color(0xFFADADB8)
+                            color = Color(0xFFA1A1B5)
                         )
                     }
-                    LinearProgressIndicator(
-                        progress = { camp.campaignProgressFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                        color = Color(0xFF00C853),
-                        trackColor = Color(0xFF2C2C35)
+                    GlassProgressBar(
+                        progress = camp.campaignProgressFraction,
+                        height = 8.dp,
+                        fillColors = listOf(EmeraldLive, Color(0xFF00BFA5))
                     )
                 } else {
                     Text(
@@ -701,7 +1082,7 @@ private fun MainPcStyleTab(
                     )
                 }
 
-                HorizontalDivider(color = Color(0xFF27272E))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
 
                 val drop = minerState.activeDrop
                 if (drop != null && drop.requiredMinutes > 0) {
@@ -709,7 +1090,7 @@ private fun MainPcStyleTab(
                         text = "Дроп: ${drop.benefitName}",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFBF94FF),
+                        color = TwitchPurpleLight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -726,22 +1107,19 @@ private fun MainPcStyleTab(
                                 drop.requiredMinutes
                             ),
                             fontSize = 12.sp,
-                            color = Color(0xFF00E676)
+                            fontWeight = FontWeight.SemiBold,
+                            color = EmeraldLive
                         )
                         Text(
                             text = "осталось ${formatMinutesAsClock(drop.remainingMinutes)}",
                             fontSize = 12.sp,
-                            color = Color(0xFFADADB8)
+                            color = Color(0xFFA1A1B5)
                         )
                     }
-                    LinearProgressIndicator(
-                        progress = { drop.progressFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                        color = Color(0xFF00C853),
-                        trackColor = Color(0xFF2C2C35)
+                    GlassProgressBar(
+                        progress = drop.progressFraction,
+                        height = 8.dp,
+                        fillColors = listOf(TwitchPurpleLight, TwitchPurple)
                     )
                 } else {
                     Text(
@@ -753,23 +1131,38 @@ private fun MainPcStyleTab(
             }
         }
 
-        // Окно Output (Логи)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF141417)),
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, Color(0xFF2B2B33)),
+        GlassCard(
+            cornerRadius = 22.dp,
+            containerColor = Color(0x88101018),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-                Text(
-                    text = "Output / Логи",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFADADB8),
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Terminal,
+                        contentDescription = null,
+                        tint = TwitchPurpleLight,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "OUTPUT / ЛОГИ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = Color(0xFF9898AD)
+                    )
+                }
+
                 if (minerState.logs.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("Запуск автомайнера...", color = Color(0xFF71717A), fontSize = 13.sp)
@@ -777,14 +1170,15 @@ private fun MainPcStyleTab(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         items(minerState.logs.asReversed()) { line ->
                             Text(
                                 text = line,
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = Color(0xFFD4D4D8)
+                                color = Color(0xFFD4D4DE),
+                                lineHeight = 15.sp
                             )
                         }
                     }
@@ -797,75 +1191,100 @@ private fun MainPcStyleTab(
 @Composable
 private fun ChannelsTab(
     minerState: MinerUiState,
+    bottomClearance: Dp,
     onRefreshChannels: () -> Unit,
     onSwitchChannel: (String) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = minerState.activeCampaign?.gameName ?: "Каналы",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFBF94FF)
-                )
-                Text(
-                    text = if (minerState.activeChannelLogin != null) {
-                        "Сейчас смотрим: ${minerState.activeChannelLogin}"
-                    } else {
-                        "Нажмите Switch для ручного выбора стримера"
-                    },
-                    fontSize = 12.sp,
-                    color = Color(0xFFADADB8)
-                )
-            }
-            OutlinedButton(
-                onClick = onRefreshChannels,
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Обновить", fontSize = 12.sp)
-            }
-        }
-
-        Surface(
-            color = Color(0xFF202026),
-            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
-            modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp)
+    ) {
+        GlassCard(
+            cornerRadius = 20.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 10.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Канал", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFADADB8), modifier = Modifier.weight(1.4f))
-                Text("Статус", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFADADB8), modifier = Modifier.weight(0.9f))
-                Text("Зрит.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFADADB8), modifier = Modifier.weight(0.7f))
-                Text("Switch", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFADADB8), textAlign = TextAlign.End, modifier = Modifier.width(64.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = minerState.activeCampaign?.gameName ?: "Каналы",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TwitchPurpleLight
+                    )
+                    Text(
+                        text = if (minerState.activeChannelLogin != null) {
+                            "Сейчас смотрим: ${minerState.activeChannelLogin}"
+                        } else {
+                            "Нажмите Switch для ручного выбора стримера"
+                        },
+                        fontSize = 12.sp,
+                        color = Color(0xFFA1A1B5)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    color = TwitchPurple.copy(alpha = 0.22f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, TwitchPurpleLight.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onRefreshChannels)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = TwitchPurpleLight,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Обновить",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFEFEFF1)
+                        )
+                    }
+                }
             }
         }
 
         if (minerState.channels.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "Список каналов появится сразу после выбора активной кампании.",
-                    color = Color(0xFFADADB8),
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(20.dp)
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = bottomClearance),
+                contentAlignment = Alignment.Center
+            ) {
+                GlassCard(cornerRadius = 22.dp, modifier = Modifier.padding(20.dp)) {
+                    Text(
+                        text = "Список каналов появится сразу после выбора активной кампании.",
+                        color = Color(0xFFA1A1B5),
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(22.dp)
+                    )
+                }
             }
             return@Column
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            contentPadding = PaddingValues(bottom = bottomClearance),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(minerState.channels, key = { it.channelId }) { stream ->
                 val isCurrent = stream.channelLogin.equals(minerState.activeChannelLogin, ignoreCase = true)
@@ -887,76 +1306,99 @@ private fun ChannelRowItem(
     canSwitch: Boolean,
     onSwitch: () -> Unit
 ) {
-    Surface(
-        color = if (isCurrent) Color(0xFF281E3B) else Color(0xFF18181B),
-        shape = RoundedCornerShape(6.dp),
-        border = if (isCurrent) BorderStroke(1.dp, Color(0xFF9146FF)) else null,
+    GlassCard(
+        cornerRadius = 20.dp,
+        containerColor = if (isCurrent) Color(0xAA241A38) else GlassSurface,
+        borderColor = if (isCurrent) TwitchPurpleLight.copy(alpha = 0.55f) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1.4f)) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(EmeraldLive)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stream.displayName,
-                    fontSize = 13.sp,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isCurrent) Color(0xFFBF94FF) else Color(0xFFEFEFF1),
+                    fontSize = 14.sp,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (isCurrent) TwitchPurpleLight else Color(0xFFEFEFF1),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = stream.gameName,
+                    text = "${stream.gameName} • ${stream.viewers} зрит.",
                     fontSize = 11.sp,
-                    color = Color(0xFFADADB8),
+                    color = Color(0xFFA1A1B5),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Row(
-                modifier = Modifier.weight(0.9f),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isCurrent) "ACTIVE" else "ONLINE",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF00E676)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = null,
-                    tint = Color(0xFF00E676),
-                    modifier = Modifier.size(13.dp)
-                )
-            }
+            Spacer(modifier = Modifier.width(8.dp))
 
-            Text(
-                text = stream.viewers.toString(),
-                fontSize = 12.sp,
-                color = Color(0xFFEFEFF1),
-                modifier = Modifier.weight(0.7f)
-            )
-
-            Box(modifier = Modifier.width(64.dp), contentAlignment = Alignment.CenterEnd) {
-                if (canSwitch) {
-                    IconButton(
-                        onClick = onSwitch,
-                        modifier = Modifier.size(34.dp)
+            if (canSwitch) {
+                Surface(
+                    color = TwitchPurple.copy(alpha = 0.24f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, TwitchPurpleLight.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onSwitch)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.SwapHoriz,
+                            imageVector = Icons.Rounded.SwapHoriz,
                             contentDescription = "Переключиться",
-                            tint = Color(0xFFBF94FF)
+                            tint = TwitchPurpleLight,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Switch",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFEFEFF1)
                         )
                     }
-                } else if (isCurrent) {
-                    Text("Текущий", fontSize = 10.sp, color = Color(0xFFBF94FF))
+                }
+            } else if (isCurrent) {
+                Surface(
+                    color = EmeraldLive.copy(alpha = 0.16f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, EmeraldLive.copy(alpha = 0.40f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = EmeraldLive,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Активен",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldLive
+                        )
+                    }
                 }
             }
         }
@@ -970,6 +1412,7 @@ private fun InventoryTab(
     excludedGames: List<String>,
     selectedFilter: CampaignFilter,
     isRefreshing: Boolean,
+    bottomClearance: Dp,
     onSelectFilter: (CampaignFilter) -> Unit,
     onTogglePriority: (String) -> Unit,
     onToggleExclude: (String) -> Unit,
@@ -999,46 +1442,77 @@ private fun InventoryTab(
             value = searchQuery,
             onValueChange = { searchQuery = it },
             singleLine = true,
-            placeholder = { Text("Поиск по игре или кампании...", fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            placeholder = { Text("Поиск по игре или кампании...", fontSize = 13.sp, color = Color(0xFF8E8EA0)) },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(19.dp)) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
                     IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Default.Clear, contentDescription = "Очистить", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Clear, contentDescription = "Очистить", modifier = Modifier.size(18.dp))
                     }
                 }
             },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = GlassSurface,
+                unfocusedContainerColor = GlassSurface,
+                focusedBorderColor = TwitchPurpleLight.copy(alpha = 0.65f),
+                unfocusedBorderColor = Color.White.copy(alpha = 0.12f)
+            ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            shape = RoundedCornerShape(10.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(18.dp)
         )
 
-        // Ровно 3 фильтра: Все / Активные / Выполнены (выбор запоминается)
-        Row(
+        // Современный стеклянный сегментный переключатель фильтров
+        Surface(
+            color = GlassSurface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(bottom = 8.dp)
         ) {
-            CampaignFilter.entries.forEach { filter ->
-                FilterChip(
-                    selected = selectedFilter == filter,
-                    onClick = { onSelectFilter(filter) },
-                    label = { Text(filter.label, fontSize = 12.sp) },
-                    modifier = Modifier.weight(1f),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = Color(0xFF9146FF),
-                        selectedLabelColor = Color.White
-                    )
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                CampaignFilter.entries.forEach { filter ->
+                    val selected = selectedFilter == filter
+                    Surface(
+                        color = if (selected) TwitchPurple else Color.Transparent,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectFilter(filter) }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = filter.label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.White else Color(0xFFA1A1B5)
+                            )
+                        }
+                    }
+                }
             }
         }
 
         if (isRefreshing && campaigns.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color(0xFF9146FF))
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = bottomClearance),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = TwitchPurpleLight)
             }
             return@Column
         }
@@ -1053,21 +1527,28 @@ private fun InventoryTab(
                     "По вашим приоритетным играм пока нет полностью выполненных активных кампаний."
                 else -> "Ничего не найдено"
             }
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = emptyMsg,
-                    color = Color(0xFFADADB8),
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(24.dp)
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = bottomClearance),
+                contentAlignment = Alignment.Center
+            ) {
+                GlassCard(cornerRadius = 22.dp, modifier = Modifier.padding(20.dp)) {
+                    Text(
+                        text = emptyMsg,
+                        color = Color(0xFFA1A1B5),
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(22.dp)
+                    )
+                }
             }
             return@Column
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = bottomClearance),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(filtered, key = { it.id }) { camp ->
@@ -1101,15 +1582,13 @@ private fun PcStyleInventoryCampaignCard(
 ) {
     var channelsExpanded by remember(camp.id) { mutableStateOf(false) }
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (isExcluded) Color(0xFF1F1619) else Color(0xFF18181B)
-        ),
-        border = BorderStroke(1.dp, Color(0xFF2D2D36)),
-        shape = RoundedCornerShape(10.dp),
+    GlassCard(
+        cornerRadius = 22.dp,
+        containerColor = if (isExcluded) Color(0x9924161D) else GlassSurface,
+        borderColor = if (isExcluded) Color(0x44FF8A9B) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -1118,7 +1597,7 @@ private fun PcStyleInventoryCampaignCard(
                     text = "${camp.gameName} — ${camp.name}",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isExcluded) Color(0xFFADADB8) else Color(0xFFBF94FF),
+                    color = if (isExcluded) Color(0xFFA1A1B5) else TwitchPurpleLight,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -1127,25 +1606,39 @@ private fun PcStyleInventoryCampaignCard(
                             onOpenLink("https://www.twitch.tv/drops/campaigns?dropID=${camp.id}")
                         }
                 )
-                IconButton(onClick = onTogglePriority, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = if (isPriority) Icons.Default.Star else Icons.Default.StarBorder,
-                        contentDescription = "Приоритет",
-                        tint = if (isPriority) Color(0xFFFFCA28) else Color(0xFFADADB8),
-                        modifier = Modifier.size(20.dp)
-                    )
+                Spacer(modifier = Modifier.width(6.dp))
+                Surface(
+                    color = if (isPriority) Color(0x28FFCA28) else Color.White.copy(alpha = 0.06f),
+                    shape = CircleShape,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    IconButton(onClick = onTogglePriority) {
+                        Icon(
+                            imageVector = if (isPriority) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            contentDescription = "Приоритет",
+                            tint = if (isPriority) Color(0xFFFFCA28) else Color(0xFFA1A1B5),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
-                IconButton(onClick = onToggleExclude, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.VisibilityOff,
-                        contentDescription = "Исключить",
-                        tint = if (isExcluded) Color(0xFFFF8A9B) else Color(0xFF71717A),
-                        modifier = Modifier.size(18.dp)
-                    )
+                Spacer(modifier = Modifier.width(6.dp))
+                Surface(
+                    color = if (isExcluded) Color(0x28FF8A9B) else Color.White.copy(alpha = 0.06f),
+                    shape = CircleShape,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    IconButton(onClick = onToggleExclude) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = "Исключить",
+                            tint = if (isExcluded) Color(0xFFFF8A9B) else Color(0xFF7D7D92),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 if (!camp.gameBoxArtUrl.isNullOrBlank()) {
@@ -1154,35 +1647,46 @@ private fun PcStyleInventoryCampaignCard(
                         contentDescription = camp.gameName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(width = 58.dp, height = 78.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF26262C))
+                            .size(width = 60.dp, height = 80.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF22222E))
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                 }
 
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = if (camp.isActive) "Active" else "Upcoming",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (camp.isActive) Color(0xFF00E676) else Color(0xFFADADB8)
-                        )
-                        if (camp.isActive) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                tint = Color(0xFF00E676),
-                                modifier = Modifier.size(14.dp)
-                            )
+                        Surface(
+                            color = if (camp.isActive) EmeraldLive.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f),
+                            shape = CircleShape
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (camp.isActive) "Active" else "Upcoming",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (camp.isActive) EmeraldLive else Color(0xFFA1A1B5)
+                                )
+                                if (camp.isActive) {
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = EmeraldLive,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
                         }
                     }
+
                     Text(
                         text = "До: ${formatDate(camp.endsAtEpochMs)}",
                         fontSize = 12.sp,
-                        color = Color(0xFFD4D4D8)
+                        color = Color(0xFFD4D4DE)
                     )
 
                     if (camp.aclEnabled && camp.allowedChannels.isNotEmpty()) {
@@ -1193,12 +1697,12 @@ private fun PcStyleInventoryCampaignCard(
                             Text(
                                 text = "Участвуют каналы (${camp.allowedChannels.size})",
                                 fontSize = 12.sp,
-                                color = Color(0xFFBF94FF)
+                                color = TwitchPurpleLight
                             )
                             Icon(
-                                imageVector = if (channelsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                imageVector = if (channelsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                 contentDescription = null,
-                                tint = Color(0xFFBF94FF),
+                                tint = TwitchPurpleLight,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -1207,14 +1711,14 @@ private fun PcStyleInventoryCampaignCard(
                             Text(
                                 text = "Каналы: Все стримеры категории",
                                 fontSize = 12.sp,
-                                color = Color(0xFFADADB8)
+                                color = Color(0xFFA1A1B5)
                             )
                             if (camp.gameSlug.isNotBlank()) {
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
-                                    imageVector = Icons.Default.OpenInNew,
+                                    imageVector = Icons.Rounded.OpenInNew,
                                     contentDescription = "Открыть на Twitch",
-                                    tint = Color(0xFFBF94FF),
+                                    tint = TwitchPurpleLight,
                                     modifier = Modifier
                                         .size(14.dp)
                                         .clickable {
@@ -1229,6 +1733,7 @@ private fun PcStyleInventoryCampaignCard(
                         Text(
                             text = "Аккаунт не привязан",
                             fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
                             color = Color(0xFFFFCA28)
                         )
                     }
@@ -1242,7 +1747,7 @@ private fun PcStyleInventoryCampaignCard(
                     camp.allowedChannels.take(4)
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1250,31 +1755,33 @@ private fun PcStyleInventoryCampaignCard(
                 ) {
                     visibleChannels.forEach { ch ->
                         Surface(
-                            color = Color(0xFF25252D),
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier.clickable {
-                                onOpenLink("https://www.twitch.tv/${ch.login}")
-                            }
+                            color = Color.White.copy(alpha = 0.08f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onOpenLink("https://www.twitch.tv/${ch.login}") }
                         ) {
                             Text(
                                 text = ch.displayName,
                                 fontSize = 11.sp,
                                 color = Color(0xFFEFEFF1),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
                     if (!channelsExpanded && camp.allowedChannels.size > 4) {
                         Surface(
-                            color = Color(0xFF281E3B),
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier.clickable { channelsExpanded = true }
+                            color = TwitchPurple.copy(alpha = 0.24f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { channelsExpanded = true }
                         ) {
                             Text(
                                 text = "+ ещё ${camp.allowedChannels.size - 4}",
                                 fontSize = 11.sp,
-                                color = Color(0xFFBF94FF),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                color = TwitchPurpleLight,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -1282,14 +1789,15 @@ private fun PcStyleInventoryCampaignCard(
             }
 
             if (!camp.isAccountConnected && !camp.accountLinkUrl.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { onOpenLink(camp.accountLinkUrl) },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(vertical = 6.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    contentPadding = PaddingValues(vertical = 7.dp)
                 ) {
-                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Привязать игровой аккаунт", fontSize = 12.sp)
                 }
@@ -1325,19 +1833,19 @@ private fun DropTileCard(
     onManualClaim: () -> Unit
 ) {
     Surface(
-        color = Color(0xFF131317),
-        shape = RoundedCornerShape(8.dp),
+        color = Color(0x88101018),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(
             width = 1.dp,
-            color = if (drop.isClaimed) Color(0xFF1B5E20) else Color(0xFF2D2D36)
+            color = if (drop.isClaimed) EmeraldLive.copy(alpha = 0.40f) else Color.White.copy(alpha = 0.10f)
         ),
         modifier = Modifier
-            .width(126.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .width(128.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onCardClick)
     ) {
         Column(
-            modifier = Modifier.padding(8.dp),
+            modifier = Modifier.padding(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
@@ -1351,7 +1859,7 @@ private fun DropTileCard(
                 lineHeight = 13.sp
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(7.dp))
 
             if (!drop.imageUrl.isNullOrBlank()) {
                 AsyncImage(
@@ -1360,19 +1868,19 @@ private fun DropTileCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(58.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF26262C))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF22222E))
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .size(58.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF26262C))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF22222E))
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(7.dp))
 
             if (drop.isClaimed) {
                 Row(
@@ -1383,35 +1891,31 @@ private fun DropTileCard(
                         text = "Получен",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF00E676)
+                        color = EmeraldLive
                     )
                     Spacer(modifier = Modifier.width(3.dp))
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = Color(0xFF00E676),
+                        tint = EmeraldLive,
                         modifier = Modifier.size(13.dp)
                     )
                 }
             } else if (drop.canClaim) {
                 Button(
                     onClick = onManualClaim,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9146FF)),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = TwitchPurple),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                    shape = CircleShape,
                     modifier = Modifier.height(26.dp)
                 ) {
                     Text("Забрать", fontSize = 11.sp)
                 }
             } else {
-                LinearProgressIndicator(
-                    progress = { drop.progressFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                    color = Color(0xFF9146FF),
-                    trackColor = Color(0xFF2C2C35)
+                GlassProgressBar(
+                    progress = drop.progressFraction,
+                    height = 5.dp,
+                    fillColors = listOf(TwitchPurpleLight, TwitchPurple)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -1422,7 +1926,7 @@ private fun DropTileCard(
                         drop.requiredMinutes
                     ),
                     fontSize = 10.sp,
-                    color = Color(0xFFADADB8),
+                    color = Color(0xFFA1A1B5),
                     maxLines = 1
                 )
             }
@@ -1436,6 +1940,7 @@ private fun PrioritiesTab(
     priorityGames: List<String>,
     excludedGames: List<String>,
     priorityMode: PriorityMode,
+    bottomClearance: Dp,
     onSelectMode: (PriorityMode) -> Unit,
     onAddPriority: (String) -> Unit,
     onAddExcluded: (String) -> Unit,
@@ -1461,41 +1966,42 @@ private fun PrioritiesTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = bottomClearance),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF18181B)),
-                border = BorderStroke(1.dp, Color(0xFF2D2D36)),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
+            GlassCard(cornerRadius = 22.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
                     Text(
                         text = "Режим выбора кампании",
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFBF94FF)
+                        fontWeight = FontWeight.Bold,
+                        color = TwitchPurpleLight
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     PriorityMode.entries.forEach { mode ->
-                        Row(
+                        val selected = priorityMode == mode
+                        Surface(
+                            color = if (selected) TwitchPurple.copy(alpha = 0.18f) else Color.Transparent,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable { onSelectMode(mode) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(
-                                selected = priorityMode == mode,
-                                onClick = { onSelectMode(mode) },
-                                colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF9146FF))
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(mode.title, fontSize = 13.sp, color = Color(0xFFEFEFF1))
-                                Text(mode.subtitle, fontSize = 11.sp, color = Color(0xFFADADB8))
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selected,
+                                    onClick = { onSelectMode(mode) },
+                                    colors = RadioButtonDefaults.colors(selectedColor = TwitchPurpleLight)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(mode.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0xFFEFEFF1))
+                                    Text(mode.subtitle, fontSize = 11.sp, color = Color(0xFFA1A1B5))
+                                }
                             }
                         }
                     }
@@ -1509,27 +2015,32 @@ private fun PrioritiesTab(
                     value = gameQuery,
                     onValueChange = { gameQuery = it },
                     singleLine = true,
-                    placeholder = { Text("Введите игру для приоритета или исключения...", fontSize = 13.sp) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    placeholder = { Text("Введите игру для приоритета или исключения...", fontSize = 13.sp, color = Color(0xFF8E8EA0)) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(19.dp)) },
                     trailingIcon = {
                         if (gameQuery.isNotEmpty()) {
                             IconButton(onClick = { gameQuery = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Очистить", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Clear, contentDescription = "Очистить", modifier = Modifier.size(18.dp))
                             }
                         }
                     },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = GlassSurface,
+                        unfocusedContainerColor = GlassSurface,
+                        focusedBorderColor = TwitchPurpleLight.copy(alpha = 0.65f),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.12f)
+                    ),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(18.dp)
                 )
 
                 val trimmed = gameQuery.trim()
                 val exactInSuggestions = suggestions.any { it.equals(trimmed, ignoreCase = true) }
 
                 if (suggestions.isNotEmpty() || (trimmed.isNotEmpty() && !exactInSuggestions)) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF202026)),
-                        border = BorderStroke(1.dp, Color(0xFF32323D)),
-                        shape = RoundedCornerShape(10.dp),
+                    GlassCard(
+                        cornerRadius = 18.dp,
+                        containerColor = Color(0xCC1B1B28),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp)
@@ -1571,48 +2082,47 @@ private fun PrioritiesTab(
             Text(
                 text = "Приоритет майнинга (сверху вниз)",
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFBF94FF),
-                modifier = Modifier.padding(top = 6.dp)
+                fontWeight = FontWeight.Bold,
+                color = TwitchPurpleLight,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
             )
         }
 
         if (priorityGames.isEmpty()) {
             item {
-                Text(
-                    text = "Список приоритетов пуст. Найдите игру в поиске выше или нажмите ★ во вкладке «Дропсы».",
-                    color = Color(0xFFADADB8),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 6.dp)
-                )
+                GlassCard(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Список приоритетов пуст. Найдите игру в поиске выше или нажмите ★ во вкладке «Дропсы».",
+                        color = Color(0xFFA1A1B5),
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
             }
         } else {
             itemsIndexed(priorityGames) { index, game ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF18181B)),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                GlassCard(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "${index + 1}. $game",
                             modifier = Modifier.weight(1f),
                             fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
                             color = Color(0xFFEFEFF1)
                         )
                         IconButton(onClick = { onMove(index, -1) }, enabled = index > 0) {
-                            Icon(Icons.Default.ArrowUpward, contentDescription = "Выше")
+                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Выше")
                         }
                         IconButton(onClick = { onMove(index, 1) }, enabled = index < priorityGames.lastIndex) {
-                            Icon(Icons.Default.ArrowDownward, contentDescription = "Ниже")
+                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Ниже")
                         }
                         IconButton(onClick = { onRemovePriority(game) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = Color(0xFFFF8A9B))
+                            Icon(Icons.Rounded.Delete, contentDescription = "Удалить", tint = Color(0xFFFF8A9B))
                         }
                     }
                 }
@@ -1623,9 +2133,9 @@ private fun PrioritiesTab(
             Text(
                 text = "Исключения / Чёрный список (${excludedGames.size})",
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = Color(0xFFFF8A9B),
-                modifier = Modifier.padding(top = 10.dp)
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp)
             )
         }
 
@@ -1633,21 +2143,23 @@ private fun PrioritiesTab(
             item {
                 Text(
                     text = "Исключений пока нет. Нажмите значок глаза в поиске выше или в карточке игры.",
-                    color = Color(0xFF71717A),
-                    fontSize = 12.sp
+                    color = Color(0xFF7D7D92),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
         } else {
             items(excludedGames) { game ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1F1619)),
-                    shape = RoundedCornerShape(10.dp),
+                GlassCard(
+                    cornerRadius = 18.dp,
+                    containerColor = Color(0x9924161D),
+                    borderColor = Color(0x44FF8A9B),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
@@ -1657,7 +2169,7 @@ private fun PrioritiesTab(
                             color = Color(0xFFEFEFF1)
                         )
                         IconButton(onClick = { onRemoveExcluded(game) }) {
-                            Icon(Icons.Default.Close, contentDescription = "Убрать", tint = Color(0xFFEFEFF1))
+                            Icon(Icons.Rounded.Close, contentDescription = "Убрать", tint = Color(0xFFEFEFF1))
                         }
                     }
                 }
@@ -1675,7 +2187,7 @@ private fun SuggestionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -1688,7 +2200,7 @@ private fun SuggestionRow(
         )
         IconButton(onClick = onAddPriority, modifier = Modifier.size(34.dp)) {
             Icon(
-                imageVector = Icons.Default.Star,
+                imageVector = Icons.Rounded.Star,
                 contentDescription = "В приоритет",
                 tint = Color(0xFFFFCA28),
                 modifier = Modifier.size(20.dp)
@@ -1696,7 +2208,7 @@ private fun SuggestionRow(
         }
         IconButton(onClick = onAddExcluded, modifier = Modifier.size(34.dp)) {
             Icon(
-                imageVector = Icons.Default.VisibilityOff,
+                imageVector = Icons.Rounded.VisibilityOff,
                 contentDescription = "В исключения",
                 tint = Color(0xFFFF8A9B),
                 modifier = Modifier.size(18.dp)
@@ -1718,8 +2230,9 @@ private fun SettingsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF18181B),
-        title = { Text("Настройки майнера") },
+        containerColor = Color(0xEE161622),
+        shape = RoundedCornerShape(26.dp),
+        title = { Text("Настройки майнера", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1735,7 +2248,7 @@ private fun SettingsDialog(
                         Text(
                             "Не переключаться на другие игры после списка.",
                             fontSize = 11.sp,
-                            color = Color(0xFFADADB8)
+                            color = Color(0xFFA1A1B5)
                         )
                     }
                     Switch(checked = minerState.priorityOnly, onCheckedChange = onTogglePriorityOnly)
@@ -1751,7 +2264,7 @@ private fun SettingsDialog(
                         Text(
                             "Пропускать игры, где аккаунт ещё не привязан к Twitch.",
                             fontSize = 11.sp,
-                            color = Color(0xFFADADB8)
+                            color = Color(0xFFA1A1B5)
                         )
                     }
                     Switch(checked = minerState.skipUnconnected, onCheckedChange = onToggleSkipUnconnected)
@@ -1760,7 +2273,8 @@ private fun SettingsDialog(
                 OutlinedButton(
                     onClick = onSyncHashes,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                 ) {
                     Text("Обновить GQL-хеши с DevilXD")
                 }
@@ -1769,23 +2283,24 @@ private fun SettingsDialog(
                     OutlinedButton(
                         onClick = onDisableBatteryOpt,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0x66FFCA28))
                     ) {
-                        Text("Разрешить работу без контроля батареи")
+                        Text("Разрешить работу без контроля батареи", color = Color(0xFFFFCA28))
                     }
                 }
 
-                HorizontalDivider(color = Color(0xFF2B2B33))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
                 OutlinedButton(
                     onClick = onLogout,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, Color(0xFFFF8A9B).copy(alpha = 0.5f)),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A9B))
                 ) {
                     Icon(
-                        imageVector = Icons.Default.PowerSettingsNew,
+                        imageVector = Icons.Rounded.PowerSettingsNew,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1795,7 +2310,13 @@ private fun SettingsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Готово") }
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = TwitchPurple)
+            ) {
+                Text("Готово")
+            }
         }
     )
 }
