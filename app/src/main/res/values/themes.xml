@@ -1,6 +1,7 @@
 <resources>
     <style name="Theme.TwitchDropsMiner" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#FF0E0E10</item>
-        <item name="android:navigationBarColor">#FF0E0E10</item>
+        <item name="android:windowBackground">#FF08080C</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>
