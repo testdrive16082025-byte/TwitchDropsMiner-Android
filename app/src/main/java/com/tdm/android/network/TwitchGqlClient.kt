@@ -262,6 +262,7 @@ class TwitchGqlClient(
                 val dropId = dObj["id"].asStr() ?: return@mapNotNull null
                 val dropName = dObj["name"].asStr() ?: "Drop"
                 val reqMin = dObj["requiredMinutesWatched"].asInt() ?: 0
+                val reqSubs = dObj["requiredSubs"].asInt() ?: 0
                 val prog = campProgress[dropId]
 
                 val firstBenefit = dObj["benefitEdges"].asArr()?.firstOrNull()
@@ -292,7 +293,8 @@ class TwitchGqlClient(
                     isClaimed = claimed,
                     dropInstanceId = instanceId,
                     startsAtEpochMs = dropStartMs,
-                    endsAtEpochMs = dropEndMs
+                    endsAtEpochMs = dropEndMs,
+                    requiredSubs = reqSubs
                 )
             }
 
@@ -334,6 +336,7 @@ class TwitchGqlClient(
         return result.sortedWith(
             compareByDescending<DropCampaignUi> { it.isActive }
                 .thenByDescending { it.hasUnclaimedDrops }
+                .thenByDescending { it.hasTimeBasedDrops }
                 .thenByDescending { it.isAccountConnected }
                 .thenBy { it.endsAtEpochMs }
         )
@@ -457,14 +460,14 @@ class TwitchGqlClient(
         }
     }
 
-    suspend fun channelSupportsCampaign(channelId: String, campaignId: String): Boolean? {
+    suspend fun fetchChannelAvailableCampaignIds(channelId: String): Set<String>? {
         return try {
             val resp = gqlSingle("AvailableDrops", buildJsonObject { put("channelID", channelId) })
             val campaigns = resp["data"].asObj()
                 ?.get("channel").asObj()
                 ?.get("viewerDropCampaigns").asArr()
-                ?: return false
-            campaigns.any { it.asObj()?.get("id").asStr() == campaignId }
+                ?: return null
+            campaigns.mapNotNull { it.asObj()?.get("id").asStr() }.toSet()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
