@@ -32,10 +32,17 @@ data class TimedDropUi(
     val isClaimed: Boolean,
     val dropInstanceId: String?,
     val startsAtEpochMs: Long,
-    val endsAtEpochMs: Long
+    val endsAtEpochMs: Long,
+    val requiredSubs: Int = 0
 ) {
+    val isSubOnly: Boolean
+        get() = requiredSubs > 0 || requiredMinutes <= 0
+
+    val isTimeBased: Boolean
+        get() = !isSubOnly
+
     val canClaim: Boolean
-        get() = !isClaimed && requiredMinutes > 0 && currentMinutes >= requiredMinutes && !dropInstanceId.isNullOrBlank()
+        get() = !isClaimed && isTimeBased && currentMinutes >= requiredMinutes && !dropInstanceId.isNullOrBlank()
 
     val watchedClamped: Int
         get() = if (requiredMinutes <= 0) 0 else currentMinutes.coerceIn(0, requiredMinutes)
@@ -74,40 +81,47 @@ data class DropCampaignUi(
     val isUpcoming: Boolean
         get() = status.equals("UPCOMING", ignoreCase = true) || System.currentTimeMillis() < startsAtEpochMs
 
+    val isSubOnly: Boolean
+        get() = drops.isNotEmpty() && drops.all { it.isSubOnly }
+
+    val hasTimeBasedDrops: Boolean
+        get() = drops.any { it.isTimeBased }
+
     val hasUnclaimedDrops: Boolean
-        get() = drops.any { !it.isClaimed && it.requiredMinutes > 0 }
+        get() = drops.any { !it.isClaimed && it.isTimeBased }
 
     val claimedDropsCount: Int
-        get() = drops.count { it.isClaimed }
+        get() = drops.count { it.isClaimed && it.isTimeBased }
 
     val totalDropsCount: Int
-        get() = drops.size
+        get() = drops.count { it.isTimeBased }
 
     val rarityScore: Int
         get() = if (aclEnabled && allowedChannels.isNotEmpty()) allowedChannels.size else Int.MAX_VALUE
 
     val campaignProgressFraction: Float
         get() {
-            val totalReq = drops.sumOf { it.requiredMinutes.coerceAtLeast(0) }
+            val timedDrops = drops.filter { it.isTimeBased }
+            val totalReq = timedDrops.sumOf { it.requiredMinutes.coerceAtLeast(0) }
             if (totalReq <= 0) return 0f
-            val totalWatched = drops.sumOf {
+            val totalWatched = timedDrops.sumOf {
                 if (it.isClaimed) it.requiredMinutes.coerceAtLeast(0) else it.watchedClamped
             }
             return (totalWatched.toFloat() / totalReq.toFloat()).coerceIn(0f, 1f)
         }
 
     val campaignRemainingMinutes: Int
-        get() = drops.sumOf { if (it.isClaimed) 0 else it.remainingMinutes }
+        get() = drops.filter { it.isTimeBased }.sumOf { if (it.isClaimed) 0 else it.remainingMinutes }
 
     val nextDrop: TimedDropUi?
         get() {
             val now = System.currentTimeMillis()
             return drops.firstOrNull {
                 !it.isClaimed &&
-                    it.requiredMinutes > 0 &&
+                    it.isTimeBased &&
                     (it.startsAtEpochMs == 0L || now >= it.startsAtEpochMs) &&
                     (it.endsAtEpochMs == 0L || now <= it.endsAtEpochMs)
-            } ?: drops.firstOrNull { !it.isClaimed && it.requiredMinutes > 0 }
+            } ?: drops.firstOrNull { !it.isClaimed && it.isTimeBased }
         }
 }
 
