@@ -275,7 +275,7 @@ object MinerRepository {
                             }
                             if (curCamp != null && cachedStream != null && curCamp.isActive && curCamp.hasUnclaimedDrops) {
                                 consecutiveErrors = 0
-                                mineStreamSession(gql, curCamp, cachedStream)
+                                mineStreamSession(gql, curCamp, cachedStream, isConfirmedCampaign = true)
                                 continue
                             }
                         }
@@ -329,8 +329,14 @@ object MinerRepository {
                             continue
                         }
 
+                        val subOnlyCampaignIds = _state.value.campaigns
+                            .filter { it.isSubOnly }
+                            .map { it.id }
+                            .toSet()
+
                         var selectedCampaign: DropCampaignUi? = null
                         var selectedStream: LiveStreamCandidate? = null
+                        var selectedIsConfirmed = false
                         var foundStreams: List<LiveStreamCandidate> = emptyList()
                         val now = System.currentTimeMillis()
 
@@ -348,20 +354,61 @@ object MinerRepository {
                                 foundStreams = streams
                             }
 
-                            for (s in streams.take(12)) {
-                                val cooldownUntil = channelCooldowns[s.channelId] ?: 0L
-                                if (cooldownUntil > now) continue
+                            val eligibleStreams = streams.filter { (channelCooldowns[it.channelId] ?: 0L) <= now }
+                            if (eligibleStreams.isEmpty()) continue
 
-                                val supported = gql.channelSupportsCampaign(s.channelId, camp.id)
-                                if (supported != false) {
-                                    selectedCampaign = camp
-                                    selectedStream = s
-                                    foundStreams = streams
+                            var confirmedStream: LiveStreamCandidate? = null
+                            var subOrEmptyFallback: LiveStreamCandidate? = null
+                            var subMaskedCount = 0
+                            var otherCampaignFallback: LiveStreamCandidate? = null
+
+                            for (s in eligibleStreams.take(12)) {
+                                val activeIds = gql.fetchChannelAvailableCampaignIds(s.channelId)
+                                if (activeIds != null && camp.id in activeIds) {
+                                    confirmedStream = s
                                     break
                                 }
-                                addLog("Пропуск ${s.channelLogin}: дропы кампании не активны.")
+                                if (activeIds == null || activeIds.isEmpty() || activeIds.all { it in subOnlyCampaignIds }) {
+                                    if (activeIds != null && activeIds.isNotEmpty() && activeIds.all { it in subOnlyCampaignIds }) {
+                                        subMaskedCount++
+                                    }
+                                    if (subOrEmptyFallback == null) {
+                                        subOrEmptyFallback = s
+                                    }
+                                } else if (otherCampaignFallback == null) {
+                                    otherCampaignFallback = s
+                                }
                             }
-                            if (selectedStream != null) break
+
+                            if (confirmedStream != null) {
+                                selectedCampaign = camp
+                                selectedStream = confirmedStream
+                                selectedIsConfirmed = true
+                                foundStreams = streams
+                                break
+                            }
+
+                            if (subOrEmptyFallback != null) {
+                                selectedCampaign = camp
+                                selectedStream = subOrEmptyFallback
+                                selectedIsConfirmed = false
+                                foundStreams = streams
+                                if (subMaskedCount > 0) {
+                                    addLog("${subOrEmptyFallback.channelLogin}: API показал только подписочные дропы — проверяю обычные (${camp.gameName}).")
+                                } else {
+                                    addLog("${subOrEmptyFallback.channelLogin}: статус кампании не подтверждён API — проверяю прогресс (${camp.gameName}).")
+                                }
+                                break
+                            }
+
+                            if (otherCampaignFallback != null) {
+                                selectedCampaign = camp
+                                selectedStream = otherCampaignFallback
+                                selectedIsConfirmed = false
+                                foundStreams = streams
+                                addLog("${otherCampaignFallback.channelLogin}: API вернул другую кампанию — проверяю прогресс (${camp.gameName}).")
+                                break
+                            }
                         }
 
                         _state.update { it.copy(channels = foundStreams) }
@@ -385,7 +432,7 @@ object MinerRepository {
                         }
 
                         consecutiveErrors = 0
-                        mineStreamSession(gql, selectedCampaign, selectedStream)
+                        mineStreamSession(gql, selectedCampaign, selectedStream, selectedIsConfirmed)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -595,9 +642,11 @@ object MinerRepository {
     private suspend fun mineStreamSession(
         gql: TwitchGqlClient,
         campaign: DropCampaignUi,
-        stream: LiveStreamCandidate
+        stream: LiveStreamCandidate,
+        isConfirmedCampaign: Boolean = true
     ) {
-        addLog("Смотрим ${stream.channelLogin} (${campaign.gameName}, зрителей: ${stream.viewers})")
+        var currentCampaign = campaign
+        addLog("Смотрим ${stream.channelLogin} (${currentCampaign.gameName}, зрителей: ${stream.viewers})")
         var playlistUrl = gql.getLowestStreamPlaylistUrl(stream.channelLogin) ?: run {
             addLog("Не удалось получить поток ${stream.channelLogin}, ищу другой канал...")
             channelCooldowns[stream.channelId] = System.currentTimeMillis() + 5 * 60_000L
@@ -605,14 +654,14 @@ object MinerRepository {
             return
         }
 
-        var currentDrop = campaign.nextDrop
+        var currentDrop = currentCampaign.nextDrop
         _state.update {
             it.copy(
                 statusText = "Майнинг: ${stream.channelLogin}",
                 activeChannelLogin = stream.channelLogin,
                 activeChannelViewers = stream.viewers,
-                activeGameName = campaign.gameName,
-                activeCampaign = campaign,
+                activeGameName = currentCampaign.gameName,
+                activeCampaign = currentCampaign,
                 activeDrop = currentDrop
             )
         }
@@ -621,6 +670,7 @@ object MinerRepository {
         var tick = 0
         var loggedChunksOnce = false
         var lastMinutes = currentDrop?.currentMinutes ?: 0
+        var hasAnyProgressInSession = false
         var lastProgressChangeMs = System.currentTimeMillis()
         val sessionStartMs = System.currentTimeMillis()
 
@@ -652,11 +702,14 @@ object MinerRepository {
             if (tick % 3 == 0 && activeDropSnap != null) {
                 val progress = gql.fetchCurrentDrop(stream.channelId)
                 if (progress != null) {
-                    val matchedInCampaign = campaign.drops.firstOrNull { it.id == progress.dropId }
+                    val matchedInCampaign = currentCampaign.drops.firstOrNull {
+                        it.id == progress.dropId && it.isTimeBased
+                    }
                     if (progress.dropId == activeDropSnap.id) {
                         val updatedMinutes = maxOf(activeDropSnap.currentMinutes, progress.currentMinutes)
                         if (updatedMinutes > lastMinutes) {
                             lastMinutes = updatedMinutes
+                            hasAnyProgressInSession = true
                             lastProgressChangeMs = System.currentTimeMillis()
                             addLog("Прогресс «${activeDropSnap.benefitName}»: $updatedMinutes/${activeDropSnap.requiredMinutes} мин")
                         }
@@ -667,7 +720,7 @@ object MinerRepository {
                         )
                         currentDrop = nextDropState
                         _state.update { it.copy(activeDrop = nextDropState) }
-                        syncDropProgressIntoState(campaign.id, activeDropSnap.id, updatedMinutes, nextReq, false, null)
+                        syncDropProgressIntoState(currentCampaign.id, activeDropSnap.id, updatedMinutes, nextReq, false, null)
 
                         if (nextDropState.requiredMinutes > 0 && nextDropState.currentMinutes >= nextDropState.requiredMinutes) {
                             addLog("Дроп готов к получению! Забираю...")
@@ -675,24 +728,63 @@ object MinerRepository {
                         }
                     } else if (matchedInCampaign != null && !matchedInCampaign.isClaimed) {
                         val updatedMinutes = maxOf(matchedInCampaign.currentMinutes, progress.currentMinutes)
+                        if (updatedMinutes > matchedInCampaign.currentMinutes) {
+                            hasAnyProgressInSession = true
+                        }
                         lastMinutes = updatedMinutes
                         lastProgressChangeMs = System.currentTimeMillis()
                         val switched = matchedInCampaign.copy(currentMinutes = updatedMinutes)
                         currentDrop = switched
                         _state.update { it.copy(activeDrop = switched) }
-                        syncDropProgressIntoState(campaign.id, switched.id, updatedMinutes, switched.requiredMinutes, false, null)
+                        syncDropProgressIntoState(currentCampaign.id, switched.id, updatedMinutes, switched.requiredMinutes, false, null)
                         addLog("Отслеживается дроп «${switched.benefitName}»: ${switched.currentMinutes}/${switched.requiredMinutes} мин")
+                    } else {
+                        val otherMatch = _state.value.campaigns.firstNotNullOfOrNull { c ->
+                            val d = c.drops.firstOrNull { it.id == progress.dropId && !it.isClaimed && it.isTimeBased }
+                            if (d != null) c to d else null
+                        }
+                        if (otherMatch != null) {
+                            val (otherCamp, otherDrop) = otherMatch
+                            val updatedMinutes = maxOf(otherDrop.currentMinutes, progress.currentMinutes)
+                            if (updatedMinutes > otherDrop.currentMinutes) {
+                                hasAnyProgressInSession = true
+                            }
+                            lastMinutes = updatedMinutes
+                            lastProgressChangeMs = System.currentTimeMillis()
+                            val nextReq = if (progress.requiredMinutes > 0) progress.requiredMinutes else otherDrop.requiredMinutes
+                            val switched = otherDrop.copy(
+                                currentMinutes = updatedMinutes,
+                                requiredMinutes = nextReq
+                            )
+                            currentCampaign = otherCamp
+                            currentDrop = switched
+                            _state.update {
+                                it.copy(
+                                    activeGameName = otherCamp.gameName,
+                                    activeCampaign = otherCamp,
+                                    activeDrop = switched
+                                )
+                            }
+                            syncDropProgressIntoState(otherCamp.id, switched.id, updatedMinutes, nextReq, false, null)
+                            addLog("Twitch засчитывает «${switched.benefitName}» (${otherCamp.gameName}): ${switched.currentMinutes}/${switched.requiredMinutes} мин")
+
+                            if (switched.requiredMinutes > 0 && switched.currentMinutes >= switched.requiredMinutes) {
+                                addLog("Дроп готов к получению! Забираю...")
+                                return
+                            }
+                        }
                     }
                 }
             }
 
             val dropForInv = currentDrop
             if (tick % 6 == 0 && dropForInv != null) {
-                val invSnap = gql.fetchDropProgressFromInventory(campaign.id, dropForInv.id)
+                val invSnap = gql.fetchDropProgressFromInventory(currentCampaign.id, dropForInv.id)
                 if (invSnap != null) {
                     val updatedMinutes = maxOf(dropForInv.currentMinutes, invSnap.currentMinutes)
                     if (updatedMinutes > lastMinutes) {
                         lastMinutes = updatedMinutes
+                        hasAnyProgressInSession = true
                         lastProgressChangeMs = System.currentTimeMillis()
                         addLog("Инвентарь «${dropForInv.benefitName}»: $updatedMinutes/${dropForInv.requiredMinutes} мин")
                     }
@@ -704,7 +796,7 @@ object MinerRepository {
                     currentDrop = nextDropState
                     _state.update { it.copy(activeDrop = nextDropState) }
                     syncDropProgressIntoState(
-                        campaign.id,
+                        currentCampaign.id,
                         dropForInv.id,
                         updatedMinutes,
                         dropForInv.requiredMinutes,
@@ -716,6 +808,14 @@ object MinerRepository {
                         return
                     }
                 }
+            }
+
+            if (!isConfirmedCampaign && !hasAnyProgressInSession && tick >= 15 &&
+                System.currentTimeMillis() - sessionStartMs >= 5 * 60_000L
+            ) {
+                addLog("Прогресс на ${stream.channelLogin} не начался за 5 мин — пробую другой канал.")
+                channelCooldowns[stream.channelId] = System.currentTimeMillis() + 15 * 60_000L
+                return
             }
 
             if (tick >= 18 && System.currentTimeMillis() - lastProgressChangeMs >= 6 * 60_000L) {
