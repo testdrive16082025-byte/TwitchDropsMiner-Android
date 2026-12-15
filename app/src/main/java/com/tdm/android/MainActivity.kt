@@ -1495,7 +1495,7 @@ private fun InventoryTab(
             val matchesFilter = when (selectedFilter) {
                 CampaignFilter.ALL -> true
                 CampaignFilter.ACTIVE -> inPriority && c.isActive && c.hasUnclaimedDrops
-                CampaignFilter.COMPLETED -> inPriority && c.isActive && c.drops.isNotEmpty() && !c.hasUnclaimedDrops
+                CampaignFilter.COMPLETED -> inPriority && c.isActive && c.hasTimeBasedDrops && !c.hasUnclaimedDrops
             }
             matchesQuery && matchesFilter
         }
@@ -1744,6 +1744,23 @@ private fun PcStyleInventoryCampaignCard(
                                 }
                             }
                         }
+
+                        if (camp.isSubOnly) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = TwitchPurple.copy(alpha = 0.20f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, TwitchPurpleLight.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = "За подписку",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TwitchPurpleLight,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
 
                     Text(
@@ -1973,6 +1990,26 @@ private fun DropTileCard(
                     modifier = Modifier.height(26.dp)
                 ) {
                     Text("Забрать", fontSize = 11.sp)
+                }
+            } else if (drop.isSubOnly) {
+                val subLabel = if (drop.requiredSubs > 0) {
+                    "Подписка (${drop.requiredSubs}x)"
+                } else {
+                    "За подписку"
+                }
+                Surface(
+                    color = TwitchPurple.copy(alpha = 0.18f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, TwitchPurpleLight.copy(alpha = 0.30f))
+                ) {
+                    Text(
+                        text = subLabel,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TwitchPurpleLight,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        maxLines = 1
+                    )
                 }
             } else {
                 GlassProgressBar(
