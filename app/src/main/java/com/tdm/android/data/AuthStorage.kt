@@ -27,6 +27,21 @@ class AuthStorage(context: Context) {
 
     fun getAccessToken(): String? = prefs.getString(KEY_ACCESS_TOKEN, null)
 
+    fun getSavedSession(): TwitchSession? {
+        val token = prefs.getString(KEY_ACCESS_TOKEN, null) ?: return null
+        val userId = prefs.getString(KEY_USER_ID, null) ?: return null
+        val login = prefs.getString(KEY_LOGIN, null) ?: return null
+        val clientId = prefs.getString(KEY_CLIENT_ID, "") ?: ""
+        if (token.isBlank() || userId.isBlank() || login.isBlank()) return null
+        return TwitchSession(
+            accessToken = token,
+            userId = userId,
+            login = login,
+            clientId = clientId,
+            expiresInSeconds = 0L
+        )
+    }
+
     fun getOrCreateDeviceId(): String {
         val existing = prefs.getString(KEY_DEVICE_ID, null)
         if (!existing.isNullOrBlank()) return existing
