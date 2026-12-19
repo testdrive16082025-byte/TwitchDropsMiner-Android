@@ -21,6 +21,12 @@ data class AllowedChannel(
     val displayName: String
 )
 
+data class DropBenefitUi(
+    val id: String,
+    val name: String,
+    val imageUrl: String?
+)
+
 data class TimedDropUi(
     val id: String,
     val name: String,
@@ -33,7 +39,8 @@ data class TimedDropUi(
     val dropInstanceId: String?,
     val startsAtEpochMs: Long,
     val endsAtEpochMs: Long,
-    val requiredSubs: Int = 0
+    val requiredSubs: Int = 0,
+    val benefits: List<DropBenefitUi> = emptyList()
 ) {
     val isSubOnly: Boolean
         get() = requiredSubs > 0 || requiredMinutes <= 0
