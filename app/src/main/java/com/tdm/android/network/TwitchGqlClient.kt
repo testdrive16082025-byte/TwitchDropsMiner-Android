@@ -1,6 +1,7 @@
 package com.tdm.android.network
 
 import com.tdm.android.data.AllowedChannel
+import com.tdm.android.data.DropBenefitUi
 import com.tdm.android.data.DropCampaignUi
 import com.tdm.android.data.LiveStreamCandidate
 import com.tdm.android.data.TimedDropUi
@@ -265,18 +266,30 @@ class TwitchGqlClient(
                 val reqSubs = dObj["requiredSubs"].asInt() ?: 0
                 val prog = campProgress[dropId]
 
-                val firstBenefit = dObj["benefitEdges"].asArr()?.firstOrNull()
-                    ?.asObj()?.get("benefit").asObj()
-                val benefitId = firstBenefit?.get("id").asStr().orEmpty()
-                val benefitName = firstBenefit?.get("name").asStr() ?: dropName
-                val benefitImage = firstBenefit?.get("imageAssetURL").asStr()
+                val benefits = dObj["benefitEdges"].asArr().orEmpty().mapNotNull { edgeEl ->
+                    val benefitObj = edgeEl.asObj()?.get("benefit").asObj() ?: return@mapNotNull null
+                    val bId = benefitObj["id"].asStr().orEmpty()
+                    val bName = benefitObj["name"].asStr() ?: dropName
+                    val bImage = benefitObj["imageAssetURL"].asStr()
+                    DropBenefitUi(
+                        id = bId,
+                        name = bName,
+                        imageUrl = bImage
+                    )
+                }
+                val firstBenefit = benefits.firstOrNull()
+                val benefitId = firstBenefit?.id.orEmpty()
+                val benefitName = firstBenefit?.name ?: dropName
+                val benefitImage = firstBenefit?.imageUrl
 
                 val dropStartMs = parseIsoTime(dObj["startAt"].asStr())
                 val dropEndMs = parseIsoTime(dObj["endAt"].asStr())
-                val matchedInInventory = benefitId.isNotBlank() &&
-                    dropStartMs > 0L &&
+                val matchedInInventory = dropStartMs > 0L &&
                     dropEndMs > 0L &&
-                    claimedBenefits.any { it.benefitId == benefitId && it.lastAwardedAtMs in dropStartMs..dropEndMs }
+                    benefits.any { b ->
+                        b.id.isNotBlank() &&
+                            claimedBenefits.any { it.benefitId == b.id && it.lastAwardedAtMs in dropStartMs..dropEndMs }
+                    }
 
                 val curMin = prog?.currentMinutes ?: 0
                 val claimed = (prog?.isClaimed ?: false) || matchedInInventory
@@ -294,7 +307,8 @@ class TwitchGqlClient(
                     dropInstanceId = instanceId,
                     startsAtEpochMs = dropStartMs,
                     endsAtEpochMs = dropEndMs,
-                    requiredSubs = reqSubs
+                    requiredSubs = reqSubs,
+                    benefits = benefits
                 )
             }
 
