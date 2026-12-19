@@ -80,6 +80,7 @@ import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.tdm.android.data.AuthStorage
 import com.tdm.android.data.CampaignFilter
+import com.tdm.android.data.DropBenefitUi
 import com.tdm.android.data.DropCampaignUi
 import com.tdm.android.data.LiveStreamCandidate
 import com.tdm.android.data.MinerUiState
@@ -88,6 +89,7 @@ import com.tdm.android.data.TimedDropUi
 import com.tdm.android.data.TwitchSession
 import com.tdm.android.miner.MinerForegroundService
 import com.tdm.android.miner.MinerRepository
+import com.tdm.android.network.InvalidTwitchTokenException
 import com.tdm.android.network.TwitchAuthApi
 import com.tdm.android.ui.TwitchLoginScreen
 import kotlinx.coroutines.launch
@@ -348,7 +350,9 @@ fun AppRoot() {
                     uiState = AuthUiState.LoggedIn(session)
                 }
                 .onFailure { err ->
-                    authStorage.clearSession()
+                    if (err is InvalidTwitchTokenException) {
+                        authStorage.clearSession()
+                    }
                     errorMessage = err.message ?: "Не удалось проверить токен"
                     uiState = AuthUiState.LoggedOut
                 }
@@ -356,7 +360,8 @@ fun AppRoot() {
     }
 
     LaunchedEffect(Unit) {
-        val savedToken = authStorage.getAccessToken()
+        val savedSession = authStorage.getSavedSession()
+        val savedToken = savedSession?.accessToken ?: authStorage.getAccessToken()
         if (savedToken.isNullOrBlank()) {
             uiState = AuthUiState.LoggedOut
         } else {
@@ -365,10 +370,19 @@ fun AppRoot() {
                     authStorage.saveSession(session)
                     uiState = AuthUiState.LoggedIn(session)
                 }
-                .onFailure {
-                    authStorage.clearSession()
-                    errorMessage = "Сохранённая сессия истекла, войдите снова."
-                    uiState = AuthUiState.LoggedOut
+                .onFailure { err ->
+                    if (err is InvalidTwitchTokenException) {
+                        authStorage.clearSession()
+                        errorMessage = "Сохранённая сессия истекла, войдите снова."
+                        uiState = AuthUiState.LoggedOut
+                    } else if (savedSession != null) {
+                        MinerRepository.addLog("Нет интернета — вход по сохранённой сессии (${savedSession.login}).")
+                        errorMessage = null
+                        uiState = AuthUiState.LoggedIn(savedSession)
+                    } else {
+                        errorMessage = "Нет подключения к интернету. Проверьте сеть и повторите вход."
+                        uiState = AuthUiState.LoggedOut
+                    }
                 }
         }
     }
@@ -1884,18 +1898,33 @@ private fun PcStyleInventoryCampaignCard(
             }
 
             if (camp.drops.isNotEmpty()) {
+                val rewardTiles = remember(camp.drops) {
+                    camp.drops.flatMap { drop ->
+                        if (drop.benefits.isEmpty()) {
+                            listOf(drop to DropBenefitUi(drop.benefitId, drop.benefitName, drop.imageUrl))
+                        } else {
+                            drop.benefits.map { benefit -> drop to benefit }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(camp.drops, key = { it.id }) { drop ->
+                    itemsIndexed(
+                        items = rewardTiles,
+                        key = { index, (drop, benefit) -> "${drop.id}_${index}_${benefit.id}" }
+                    ) { _, (drop, benefit) ->
                         DropTileCard(
                             drop = drop,
+                            displayTitle = benefit.name,
+                            displayImageUrl = benefit.imageUrl,
                             onCardClick = {
                                 onOpenLink("https://www.twitch.tv/drops/campaigns?dropID=${camp.id}")
                             },
                             onManualClaim = {
                                 val inst = drop.dropInstanceId
                                 if (!inst.isNullOrBlank()) {
-                                    onManualClaim(inst, drop.benefitName, camp.gameName)
+                                    onManualClaim(inst, benefit.name, camp.gameName)
                                 }
                             }
                         )
@@ -1909,6 +1938,8 @@ private fun PcStyleInventoryCampaignCard(
 @Composable
 private fun DropTileCard(
     drop: TimedDropUi,
+    displayTitle: String = drop.benefitName,
+    displayImageUrl: String? = drop.imageUrl,
     onCardClick: () -> Unit,
     onManualClaim: () -> Unit
 ) {
@@ -1929,7 +1960,7 @@ private fun DropTileCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = drop.benefitName,
+                text = displayTitle,
                 fontSize = 11.sp,
                 color = Color(0xFFEFEFF1),
                 maxLines = 2,
@@ -1941,10 +1972,10 @@ private fun DropTileCard(
 
             Spacer(modifier = Modifier.height(7.dp))
 
-            if (!drop.imageUrl.isNullOrBlank()) {
+            if (!displayImageUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = drop.imageUrl,
-                    contentDescription = drop.benefitName,
+                    model = displayImageUrl,
+                    contentDescription = displayTitle,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(58.dp)
