@@ -9,6 +9,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
+class InvalidTwitchTokenException(message: String) : IllegalStateException(message)
+
 @Serializable
 private data class ValidateResponse(
     val client_id: String = "",
@@ -41,7 +43,7 @@ object TwitchAuthApi {
     suspend fun validateToken(rawToken: String): Result<TwitchSession> = withContext(Dispatchers.IO) {
         val token = rawToken.trim().removePrefix("OAuth ").removePrefix("Bearer ")
         if (token.isBlank()) {
-            return@withContext Result.failure(IllegalArgumentException("Пустой токен"))
+            return@withContext Result.failure(InvalidTwitchTokenException("Пустой токен"))
         }
 
         try {
@@ -55,7 +57,7 @@ object TwitchAuthApi {
                 val body = response.body?.string().orEmpty()
                 if (response.code == 401) {
                     return@withContext Result.failure(
-                        IllegalStateException("Токен недействителен или истёк (401)")
+                        InvalidTwitchTokenException("Токен недействителен или истёк (401)")
                     )
                 }
                 if (!response.isSuccessful) {
@@ -69,7 +71,7 @@ object TwitchAuthApi {
                 val login = parsed.login
                 if (userId.isNullOrBlank() || login.isNullOrBlank()) {
                     return@withContext Result.failure(
-                        IllegalStateException("Токен не содержит user_id или login")
+                        InvalidTwitchTokenException("Токен не содержит user_id или login")
                     )
                 }
 
