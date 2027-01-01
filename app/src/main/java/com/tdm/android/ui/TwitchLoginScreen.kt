@@ -363,8 +363,8 @@ private sealed interface AuthRedirectResult {
 private fun parseAuthUrl(url: String?): AuthRedirectResult? {
     if (url.isNullOrBlank()) return null
     val uri = Uri.parse(url)
-    val host = uri.host ?: return null
-    if (!host.endsWith("twitch.tv")) return null
+    val host = uri.host?.lowercase() ?: return null
+    if (host != "twitch.tv" && !host.endsWith(".twitch.tv")) return null
 
     val fragment = uri.fragment
     if (!fragment.isNullOrBlank()) {
