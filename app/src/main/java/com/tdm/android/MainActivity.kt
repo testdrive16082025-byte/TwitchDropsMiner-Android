@@ -1,6 +1,8 @@
 package com.tdm.android
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -9,6 +11,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.CookieManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,7 +42,9 @@ import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Home
@@ -47,6 +52,8 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -56,6 +63,8 @@ import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -451,11 +460,8 @@ fun AppRoot() {
             MinerDashboard(
                 session = state.session,
                 onLogout = {
-                    context.startService(
-                        Intent(context, MinerForegroundService::class.java).apply {
-                            action = MinerForegroundService.ACTION_STOP
-                        }
-                    )
+                    MinerRepository.resetSessionOnLogout()
+                    context.stopService(Intent(context, MinerForegroundService::class.java))
                     authStorage.clearSession()
                     CookieManager.getInstance().removeAllCookies(null)
                     CookieManager.getInstance().flush()
@@ -756,7 +762,8 @@ private fun MinerDashboard(
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        if (!MinerRepository.state.value.isRunning) {
+        val st = MinerRepository.state.value
+        if (!st.isRunning && !st.isUserPaused && !st.isAuthExpired) {
             val intent = Intent(context, MinerForegroundService::class.java).apply {
                 action = MinerForegroundService.ACTION_START
             }
@@ -803,6 +810,46 @@ private fun MinerDashboard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = if (minerState.isRunning) {
+                                EmeraldLive.copy(alpha = 0.16f)
+                            } else {
+                                TwitchPurple.copy(alpha = 0.24f)
+                            },
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                1.dp,
+                                if (minerState.isRunning) {
+                                    EmeraldLive.copy(alpha = 0.40f)
+                                } else {
+                                    TwitchPurpleLight.copy(alpha = 0.35f)
+                                }
+                            ),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (minerState.isRunning) {
+                                        MinerRepository.pauseMiningByUser()
+                                        context.stopService(Intent(context, MinerForegroundService::class.java))
+                                    } else {
+                                        MinerRepository.markResumedByUser()
+                                        val intent = Intent(context, MinerForegroundService::class.java).apply {
+                                            action = MinerForegroundService.ACTION_START
+                                        }
+                                        ContextCompat.startForegroundService(context, intent)
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (minerState.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (minerState.isRunning) "Пауза" else "Запустить",
+                                    tint = if (minerState.isRunning) EmeraldLive else TwitchPurpleLight,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
@@ -856,7 +903,8 @@ private fun MinerDashboard(
                                     Uri.parse("package:${context.packageName}")
                                 )
                                 runCatching { context.startActivity(intent) }
-                            }
+                            },
+                            onRelogin = onLogout
                         )
 
                         1 -> InventoryTab(
@@ -881,7 +929,10 @@ private fun MinerDashboard(
                             minerState = minerState,
                             bottomClearance = navBottomPadding + 92.dp,
                             onRefreshChannels = { MinerRepository.refreshActiveChannels(context, session) },
-                            onSwitchChannel = { login -> MinerRepository.switchToChannel(login) }
+                            onSwitchChannel = { login -> MinerRepository.switchToChannel(login) },
+                            onOpenLink = { url ->
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            }
                         )
 
                         3 -> PrioritiesTab(
@@ -889,8 +940,10 @@ private fun MinerDashboard(
                             priorityGames = minerState.priorityGames,
                             excludedGames = minerState.excludedGames,
                             priorityMode = minerState.priorityMode,
+                            isRunning = minerState.isRunning,
                             bottomClearance = navBottomPadding + 92.dp,
                             onSelectMode = { MinerRepository.setPriorityMode(it) },
+                            onReapplyPriorities = { MinerRepository.reapplyPrioritiesNow() },
                             onAddPriority = { MinerRepository.addPriorityGame(it) },
                             onAddExcluded = { MinerRepository.addExcludedGame(it) },
                             onMove = { idx, delta -> MinerRepository.movePriorityGame(idx, delta) },
@@ -938,8 +991,11 @@ private fun MainPcStyleTab(
     minerState: MinerUiState,
     isBatteryOptimized: Boolean,
     bottomClearance: Dp,
-    onDisableBatteryOpt: () -> Unit
+    onDisableBatteryOpt: () -> Unit,
+    onRelogin: () -> Unit
 ) {
+    val context = LocalContext.current
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -957,11 +1013,24 @@ private fun MainPcStyleTab(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val statusDotColor = when {
+                            minerState.isAuthExpired -> Color(0xFFFF8A9B)
+                            !minerState.isNetworkAvailable -> Color(0xFFFFCA28)
+                            minerState.isRunning -> EmeraldLive
+                            else -> Color(0xFF7D7296)
+                        }
+                        val statusTextColor = when {
+                            minerState.isAuthExpired -> Color(0xFFFF8A9B)
+                            !minerState.isNetworkAvailable -> Color(0xFFFFCA28)
+                            minerState.isRunning -> EmeraldLive
+                            else -> Color(0xFFEFEFF1)
+                        }
+
                         Box(
                             modifier = Modifier
                                 .size(10.dp)
                                 .clip(CircleShape)
-                                .background(if (minerState.isRunning) EmeraldLive else Color(0xFF7D7296))
+                                .background(statusDotColor)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
@@ -969,7 +1038,7 @@ private fun MainPcStyleTab(
                                 text = minerState.statusText,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (minerState.isRunning) EmeraldLive else Color(0xFFEFEFF1),
+                                color = statusTextColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1005,7 +1074,64 @@ private fun MainPcStyleTab(
                     }
                 }
 
-                if (isBatteryOptimized) {
+                if (minerState.isAuthExpired) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = Color(0x33FF8A9B),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0x66FF8A9B)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onRelogin)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = Color(0xFFFF8A9B),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Токен Twitch истёк — нажмите, чтобы войти заново",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFFF9AA8)
+                            )
+                        }
+                    }
+                } else if (!minerState.isNetworkAvailable) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = Color(0x33FFCA28),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0x66FFCA28)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WifiOff,
+                                contentDescription = null,
+                                tint = Color(0xFFFFCA28),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Нет интернета — майнер автоматически продолжит при появлении сети",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFFFCA28)
+                            )
+                        }
+                    }
+                } else if (isBatteryOptimized) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
                         color = Color(0x33FFCA28),
@@ -1201,7 +1327,7 @@ private fun MainPcStyleTab(
                     }
                 } else {
                     Text(
-                        text = "Ожидание выбора дропа...",
+                        text = if (minerState.isUserPaused) "Майнер на паузе" else "Ожидание выбора дропа...",
                         fontSize = 12.sp,
                         color = Color(0xFF8A7FA3)
                     )
@@ -1222,28 +1348,71 @@ private fun MainPcStyleTab(
                     .padding(14.dp)
             ) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Terminal,
-                        contentDescription = null,
-                        tint = TwitchPurpleLight,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "OUTPUT / ЛОГИ",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        color = Color(0xFFB4A9CC)
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Terminal,
+                            contentDescription = null,
+                            tint = TwitchPurpleLight,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "OUTPUT / ЛОГИ",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            color = Color(0xFFB4A9CC)
+                        )
+                    }
+
+                    if (minerState.logs.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = {
+                                    val text = MinerRepository.getLogsText()
+                                    if (text.isNotBlank()) {
+                                        val cm = context.getSystemService(ClipboardManager::class.java)
+                                        cm?.setPrimaryClip(ClipData.newPlainText("TDM Logs", text))
+                                        Toast.makeText(context, "Логи скопированы", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "Копировать логи",
+                                    tint = Color(0xFFB4A9CC),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { MinerRepository.clearLogs() },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = "Очистить логи",
+                                    tint = Color(0xFFB4A9CC),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (minerState.logs.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Запуск автомайнера...", color = Color(0xFF8A7FA3), fontSize = 13.sp)
+                        Text(
+                            text = if (minerState.isUserPaused) "Майнер приостановлен" else "Логи пока пусты",
+                            color = Color(0xFF8A7FA3),
+                            fontSize = 13.sp
+                        )
                     }
                 } else {
                     LazyColumn(
@@ -1251,11 +1420,22 @@ private fun MainPcStyleTab(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         items(minerState.logs.asReversed()) { line ->
+                            val lineColor = when {
+                                line.contains("ЗАБРАН ДРОП") -> EmeraldLive
+                                line.contains("Ошибка", ignoreCase = true) ||
+                                    line.contains("прервался", ignoreCase = true) ||
+                                    line.contains("недоступен", ignoreCase = true) ||
+                                    line.contains("потеряно", ignoreCase = true) -> Color(0xFFFF8A9B)
+                                line.contains("Прогресс") ||
+                                    line.contains("Инвентарь") ||
+                                    line.contains("засчитывает") -> TwitchPurpleLight
+                                else -> Color(0xFFDCD6EB)
+                            }
                             Text(
                                 text = line,
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = Color(0xFFDCD6EB),
+                                color = lineColor,
                                 lineHeight = 15.sp
                             )
                         }
@@ -1271,7 +1451,8 @@ private fun ChannelsTab(
     minerState: MinerUiState,
     bottomClearance: Dp,
     onRefreshChannels: () -> Unit,
-    onSwitchChannel: (String) -> Unit
+    onSwitchChannel: (String) -> Unit,
+    onOpenLink: (String) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -1370,7 +1551,8 @@ private fun ChannelsTab(
                     stream = stream,
                     isCurrent = isCurrent,
                     canSwitch = minerState.isRunning && !isCurrent,
-                    onSwitch = { onSwitchChannel(stream.channelLogin) }
+                    onSwitch = { onSwitchChannel(stream.channelLogin) },
+                    onOpenChannel = { onOpenLink("https://www.twitch.tv/${stream.channelLogin}") }
                 )
             }
         }
@@ -1382,13 +1564,17 @@ private fun ChannelRowItem(
     stream: LiveStreamCandidate,
     isCurrent: Boolean,
     canSwitch: Boolean,
-    onSwitch: () -> Unit
+    onSwitch: () -> Unit,
+    onOpenChannel: () -> Unit
 ) {
     GlassCard(
         cornerRadius = 20.dp,
         containerColor = if (isCurrent) Color(0xAA291A47) else GlassSurface,
         borderColor = if (isCurrent) TwitchPurpleLight.copy(alpha = 0.55f) else null,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenChannel)
     ) {
         Row(
             modifier = Modifier
@@ -1421,6 +1607,16 @@ private fun ChannelRowItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (stream.title.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stream.title,
+                        fontSize = 11.sp,
+                        color = Color(0xFF8E82A8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.width(8.dp))
@@ -1498,8 +1694,9 @@ private fun InventoryTab(
     onOpenLink: (String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var hideSubOnly by remember { mutableStateOf(false) }
 
-    val filtered = remember(campaigns, searchQuery, selectedFilter, priorityGames) {
+    val filtered = remember(campaigns, searchQuery, selectedFilter, priorityGames, hideSubOnly) {
         campaigns.filter { c ->
             val matchesQuery = searchQuery.isBlank() ||
                 c.gameName.contains(searchQuery, ignoreCase = true) ||
@@ -1511,7 +1708,8 @@ private fun InventoryTab(
                 CampaignFilter.ACTIVE -> inPriority && c.isActive && c.hasUnclaimedDrops
                 CampaignFilter.COMPLETED -> inPriority && c.isActive && c.hasTimeBasedDrops && !c.hasUnclaimedDrops
             }
-            matchesQuery && matchesFilter
+            val matchesSub = !hideSubOnly || !c.isSubOnly
+            matchesQuery && matchesFilter && matchesSub
         }
     }
 
@@ -1548,7 +1746,7 @@ private fun InventoryTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .padding(bottom = 8.dp)
+                .padding(bottom = 6.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -1579,6 +1777,39 @@ private fun InventoryTab(
                         }
                     }
                 }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Найдено кампаний: ${filtered.size}",
+                fontSize = 11.sp,
+                color = Color(0xFF9E92B8)
+            )
+            Surface(
+                color = if (hideSubOnly) TwitchPurple.copy(alpha = 0.28f) else GlassSurface,
+                shape = CircleShape,
+                border = BorderStroke(
+                    1.dp,
+                    if (hideSubOnly) TwitchPurpleLight.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.12f)
+                ),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { hideSubOnly = !hideSubOnly }
+            ) {
+                Text(
+                    text = if (hideSubOnly) "Подписки скрыты" else "Скрыть подписки",
+                    fontSize = 11.sp,
+                    color = if (hideSubOnly) TwitchPurpleLight else Color(0xFFB4A9CC),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
             }
         }
 
@@ -1782,6 +2013,20 @@ private fun PcStyleInventoryCampaignCard(
                         fontSize = 12.sp,
                         color = Color(0xFFDCD6EB)
                     )
+
+                    if (camp.hasTimeBasedDrops) {
+                        val summaryText = if (!camp.hasUnclaimedDrops) {
+                            "Награды: ${camp.claimedDropsCount}/${camp.totalDropsCount} • все получены"
+                        } else {
+                            "Награды: ${camp.claimedDropsCount}/${camp.totalDropsCount} • осталось ${formatMinutesAsClock(camp.campaignRemainingMinutes)}"
+                        }
+                        Text(
+                            text = summaryText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (!camp.hasUnclaimedDrops) EmeraldLive else Color(0xFFB4A9CC)
+                        )
+                    }
 
                     if (camp.aclEnabled && camp.allowedChannels.isNotEmpty()) {
                         Row(
@@ -2071,8 +2316,10 @@ private fun PrioritiesTab(
     priorityGames: List<String>,
     excludedGames: List<String>,
     priorityMode: PriorityMode,
+    isRunning: Boolean,
     bottomClearance: Dp,
     onSelectMode: (PriorityMode) -> Unit,
+    onReapplyPriorities: () -> Unit,
     onAddPriority: (String) -> Unit,
     onAddExcluded: (String) -> Unit,
     onMove: (Int, Int) -> Unit,
@@ -2134,6 +2381,18 @@ private fun PrioritiesTab(
                                     Text(mode.subtitle, fontSize = 11.sp, color = Color(0xFFB4A9CC))
                                 }
                             }
+                        }
+                    }
+
+                    if (isRunning) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onReapplyPriorities,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, TwitchPurpleLight.copy(alpha = 0.35f))
+                        ) {
+                            Text("Применить приоритеты сейчас", fontSize = 12.sp, color = TwitchPurpleLight)
                         }
                     }
                 }
@@ -2399,6 +2658,28 @@ private fun SettingsDialog(
                         )
                     }
                     Switch(checked = minerState.skipUnconnected, onCheckedChange = onToggleSkipUnconnected)
+                }
+
+                Surface(
+                    color = Color.White.copy(alpha = 0.05f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(
+                            text = "GQL-хеши: ${minerState.gqlSyncStatusText}",
+                            fontSize = 12.sp,
+                            color = TwitchPurpleLight,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (minerState.lastGqlSyncMs > 0L) {
+                            Text(
+                                text = "Обновлено: ${formatDate(minerState.lastGqlSyncMs)}",
+                                fontSize = 11.sp,
+                                color = Color(0xFFB4A9CC)
+                            )
+                        }
+                    }
                 }
 
                 OutlinedButton(
