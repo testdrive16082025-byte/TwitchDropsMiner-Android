@@ -1421,14 +1421,47 @@ private fun MainPcStyleTab(
                     ) {
                         items(minerState.logs.asReversed()) { line ->
                             val lineColor = when {
-                                line.contains("ЗАБРАН ДРОП") -> EmeraldLive
+                                line.contains("ЗАБРАН ДРОП") ||
+                                    line.contains("Просмотр подтверждён") ||
+                                    line.contains("Майнер запущен") ||
+                                    line.contains("Дроп готов") ||
+                                    line.contains("Дроп выполнен") ||
+                                    line.contains("Интернет восстановлен") -> EmeraldLive
+
                                 line.contains("Ошибка", ignoreCase = true) ||
                                     line.contains("прервался", ignoreCase = true) ||
                                     line.contains("недоступен", ignoreCase = true) ||
-                                    line.contains("потеряно", ignoreCase = true) -> Color(0xFFFF8A9B)
+                                    line.contains("потеряно", ignoreCase = true) ||
+                                    line.contains("истекла", ignoreCase = true) ||
+                                    line.contains("Не удалось", ignoreCase = true) ||
+                                    line.contains("PersistedQueryNotFound", ignoreCase = true) -> Color(0xFFFF8A9B)
+
                                 line.contains("Прогресс") ||
                                     line.contains("Инвентарь") ||
-                                    line.contains("засчитывает") -> TwitchPurpleLight
+                                    line.contains("засчитывает") ||
+                                    line.contains("Отслеживается дроп") ||
+                                    line.contains("Режим выбора") ||
+                                    line.contains("Переоцениваю") -> TwitchPurpleLight
+
+                                line.contains("Пауза") ||
+                                    line.contains("Ожидаю") ||
+                                    line.contains("остановлен") ||
+                                    line.contains("не начался") ||
+                                    line.contains("не растёт") ||
+                                    line.contains("уже был") ||
+                                    line.contains("не подтвердил") ||
+                                    line.contains("API показал") ||
+                                    line.contains("API вернул") ||
+                                    line.contains("Нет доступных") ||
+                                    line.contains("Нет живых") -> Color(0xFFFFCA28)
+
+                                line.contains("Смотрим ") ||
+                                    line.contains("Переключаюсь") ||
+                                    line.contains("Загружено кампаний") ||
+                                    line.contains("Список каналов обновлён") ||
+                                    line.contains("Синхронизация GQL") ||
+                                    line.contains("Использую свежий") -> Color(0xFF7DD3FC)
+
                                 else -> Color(0xFFDCD6EB)
                             }
                             Text(
