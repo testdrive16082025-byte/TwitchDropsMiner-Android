@@ -600,7 +600,7 @@ class TwitchGqlClient(
             val value = tokenData["value"].asStr() ?: return@withContext null
             val signature = tokenData["signature"].asStr() ?: return@withContext null
 
-            val encodedValue = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+            val encodedValue = URLEncoder.encode(value, "UTF-8")
             val masterUrl =
                 "https://usher.ttvnw.net/api/channel/hls/$channelLogin.m3u8" +
                     "?sig=$signature&token=$encodedValue"
@@ -622,7 +622,11 @@ class TwitchGqlClient(
                     return@withContext null
                 }
 
-                parseLowestBandwidthVariant(body)
+                val variantUrls = body.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.startsWith("http") }
+                    .toList()
+                variantUrls.lastOrNull()
             }
         } catch (e: CancellationException) {
             throw e
@@ -632,38 +636,6 @@ class TwitchGqlClient(
             log("Ошибка получения потока $channelLogin: ${e.message ?: e::class.simpleName}")
             null
         }
-    }
-
-    private fun parseLowestBandwidthVariant(masterM3u8: String): String? {
-        val lines = masterM3u8.lines().map { it.trim() }
-        val variants = mutableListOf<Triple<Boolean, Long, String>>()
-        val fallbackUrls = mutableListOf<String>()
-
-        var lastBandwidth: Long? = null
-        var lastIsAudioOnly = false
-
-        for (line in lines) {
-            if (line.startsWith("#EXT-X-STREAM-INF:")) {
-                val bwMatch = Regex("""BANDWIDTH=(\d+)""").find(line)
-                lastBandwidth = bwMatch?.groupValues?.get(1)?.toLongOrNull()
-                lastIsAudioOnly = line.contains("audio_only", ignoreCase = true)
-            } else if (line.startsWith("http")) {
-                fallbackUrls.add(line)
-                if (lastBandwidth != null) {
-                    variants.add(Triple(lastIsAudioOnly, lastBandwidth, line))
-                }
-                lastBandwidth = null
-                lastIsAudioOnly = false
-            }
-        }
-
-        if (variants.isNotEmpty()) {
-            return variants.minWithOrNull(
-                compareByDescending<Triple<Boolean, Long, String>> { it.first }
-                    .thenBy { it.second }
-            )?.third
-        }
-        return fallbackUrls.lastOrNull()
     }
 
     private suspend fun executeRawPlaybackTokenFallback(channelLogin: String): JsonObject {
@@ -693,36 +665,44 @@ class TwitchGqlClient(
 
     suspend fun sendWatchHeartbeat(playlistUrl: String, seenChunks: MutableSet<String>): Int = withContext(Dispatchers.IO) {
         try {
-            for (attempt in 0..1) {
-                val listReq = Request.Builder()
-                    .url(playlistUrl)
-                    .header("User-Agent", GqlRegistry.androidUserAgent)
-                    .get()
-                    .build()
+            val listReq = Request.Builder()
+                .url(playlistUrl)
+                .header("User-Agent", GqlRegistry.androidUserAgent)
+                .header("Connection", "close")
+                .get()
+                .build()
 
-                val chunks = client.newCall(listReq).execute().use { resp ->
-                    if (resp.code >= 400) return@withContext -1
-                    val text = resp.body?.string().orEmpty()
-                    text.lineSequence()
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() && !it.startsWith("#") }
-                        .map { line ->
-                            if (line.startsWith("http")) line
-                            else playlistUrl.substringBeforeLast('/') + "/" + line
-                        }
-                        .toList()
-                }
+            val chunks = client.newCall(listReq).execute().use { resp ->
+                if (resp.code >= 400) return@withContext -1
+                val text = resp.body?.string().orEmpty()
+                text.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.startsWith("#") }
+                    .map { line ->
+                        if (line.startsWith("http")) line
+                        else playlistUrl.substringBeforeLast('/') + "/" + line
+                    }
+                    .toList()
+            }
 
-                if (chunks.isEmpty()) return@withContext -1
+            if (chunks.isEmpty()) return@withContext -1
 
-                val targetChunk = chunks.last()
+            val toSend = if (seenChunks.isEmpty()) {
+                chunks.takeLast(3)
+            } else {
+                val fresh = chunks.filter { it !in seenChunks }
+                if (fresh.isNotEmpty()) fresh else listOf(chunks.last())
+            }
+
+            var successCount = 0
+            for (chunkUrl in toSend) {
                 val headReq = Request.Builder()
-                    .url(targetChunk)
+                    .url(chunkUrl)
                     .header("User-Agent", GqlRegistry.androidUserAgent)
                     .head()
                     .build()
 
-                val headOk = try {
+                val ok = try {
                     client.newCall(headReq).execute().use { headResp ->
                         headResp.code in 200..299
                     }
@@ -731,21 +711,18 @@ class TwitchGqlClient(
                 } catch (_: Exception) {
                     false
                 }
-
-                if (headOk) {
-                    val freshCount = chunks.count { it !in seenChunks }.coerceAtLeast(1)
-                    if (seenChunks.size > 150) {
-                        seenChunks.retainAll(chunks.toSet())
-                    }
-                    seenChunks.addAll(chunks)
-                    return@withContext freshCount
-                }
-
-                if (attempt == 0) {
-                    delay(1000)
+                if (ok) {
+                    successCount++
                 }
             }
-            -1
+
+            if (successCount <= 0) return@withContext -1
+
+            if (seenChunks.size > 150) {
+                seenChunks.retainAll(chunks.toSet())
+            }
+            seenChunks.addAll(chunks)
+            successCount
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
