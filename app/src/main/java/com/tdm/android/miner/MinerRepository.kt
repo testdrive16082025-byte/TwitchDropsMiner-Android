@@ -1,6 +1,9 @@
 package com.tdm.android.miner
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import com.tdm.android.data.AuthStorage
 import com.tdm.android.data.CampaignFilter
 import com.tdm.android.data.DropCampaignUi
@@ -9,7 +12,9 @@ import com.tdm.android.data.MinerPreferences
 import com.tdm.android.data.MinerUiState
 import com.tdm.android.data.PriorityMode
 import com.tdm.android.data.TwitchSession
+import com.tdm.android.network.ClaimDropStatus
 import com.tdm.android.network.GqlRegistry
+import com.tdm.android.network.InvalidTwitchTokenException
 import com.tdm.android.network.TwitchAuthApi
 import com.tdm.android.network.TwitchGqlClient
 import kotlinx.coroutines.CancellationException
@@ -37,6 +42,7 @@ object MinerRepository {
 
     private var minerJob: Job? = null
     private var prefs: MinerPreferences? = null
+    private var networkCallbackRegistered = false
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val channelCooldowns = mutableMapOf<String, Long>()
 
@@ -44,12 +50,22 @@ object MinerRepository {
     private var switchSignal: CompletableDeferred<Unit>? = null
 
     @Volatile
+    private var waitSignal: CompletableDeferred<Unit>? = null
+
+    @Volatile
     private var preferredChannelLogin: String? = null
 
+    @Volatile
+    private var reapplyPrioritiesRequested: Boolean = false
+
     fun initPreferences(context: Context) {
+        val appContext = context.applicationContext
         if (prefs == null) {
-            prefs = MinerPreferences(context.applicationContext)
+            prefs = MinerPreferences(appContext)
         }
+        GqlRegistry.initCache(appContext)
+        registerNetworkMonitor(appContext)
+
         val p = prefs ?: return
         _state.update {
             it.copy(
@@ -59,8 +75,44 @@ object MinerRepository {
                 priorityOnly = p.isPriorityOnly(),
                 skipUnconnected = p.isSkipUnconnected(),
                 lastDropsFilter = p.getLastDropsFilter(),
-                totalClaimedAllTime = p.getTotalClaimed()
+                totalClaimedAllTime = p.getTotalClaimed(),
+                lastGqlSyncMs = GqlRegistry.lastSyncMs,
+                gqlSyncStatusText = GqlRegistry.syncStatusText
             )
+        }
+    }
+
+    private fun registerNetworkMonitor(context: Context) {
+        if (networkCallbackRegistered) return
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching {
+            val activeCaps = cm.getNetworkCapabilities(cm.activeNetwork)
+            val initiallyOnline = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            _state.update { it.copy(isNetworkAvailable = initiallyOnline) }
+
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val wasOffline = !_state.value.isNetworkAvailable
+                    _state.update { it.copy(isNetworkAvailable = true) }
+                    if (wasOffline) {
+                        addLog("Интернет восстановлен.")
+                        wakeUpNow()
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    val stillOnline = cm.getNetworkCapabilities(cm.activeNetwork)
+                        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                    if (!stillOnline) {
+                        val wasOnline = _state.value.isNetworkAvailable
+                        _state.update { it.copy(isNetworkAvailable = false) }
+                        if (wasOnline) {
+                            addLog("Подключение к интернету потеряно.")
+                        }
+                    }
+                }
+            })
+            networkCallbackRegistered = true
         }
     }
 
@@ -72,11 +124,30 @@ object MinerRepository {
         }
     }
 
+    fun clearLogs() {
+        _state.update { it.copy(logs = emptyList()) }
+    }
+
+    fun getLogsText(): String = _state.value.logs.joinToString("\n")
+
+    fun wakeUpNow() {
+        waitSignal?.complete(Unit)
+    }
+
+    fun reapplyPrioritiesNow() {
+        if (!_state.value.isRunning) return
+        reapplyPrioritiesRequested = true
+        addLog("Переоцениваю приоритеты кампаний...")
+        switchSignal?.complete(Unit)
+        waitSignal?.complete(Unit)
+    }
+
     fun switchToChannel(channelLogin: String) {
         if (!_state.value.isRunning) return
         preferredChannelLogin = channelLogin
         addLog("Переключаюсь на канал $channelLogin...")
         switchSignal?.complete(Unit)
+        waitSignal?.complete(Unit)
     }
 
     fun refreshActiveChannels(context: Context, session: TwitchSession) {
@@ -90,6 +161,8 @@ object MinerRepository {
                 addLog("Список каналов обновлён (${camp.gameName}): ${streams.size} онлайн.")
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: InvalidTwitchTokenException) {
+                handleAuthExpired(e.message)
             } catch (e: Exception) {
                 addLog("Ошибка обновления каналов: ${e.message}")
             }
@@ -191,6 +264,12 @@ object MinerRepository {
     fun forceSyncGqlHashes() {
         scope.launch {
             GqlRegistry.syncFromDevilXd(TwitchAuthApi.httpClient, force = true, log = ::addLog)
+            _state.update {
+                it.copy(
+                    lastGqlSyncMs = GqlRegistry.lastSyncMs,
+                    gqlSyncStatusText = GqlRegistry.syncStatusText
+                )
+            }
         }
     }
 
@@ -206,17 +285,23 @@ object MinerRepository {
             try {
                 val deviceId = AuthStorage(context).getOrCreateDeviceId()
                 val gql = TwitchGqlClient(session, deviceId, ::addLog)
-                if (gql.claimDrop(dropInstanceId)) {
-                    recordClaimedDrop(benefitName, gameName)
-                    val refreshed = gql.fetchCampaigns()
-                    _state.update {
-                        it.copy(campaigns = refreshed, lastCampaignsFetchMs = System.currentTimeMillis())
+                when (gql.claimDropDetailed(dropInstanceId)) {
+                    ClaimDropStatus.CLAIMED -> {
+                        recordClaimedDrop(benefitName, gameName)
+                        updateCampaignsInState(gql.fetchCampaigns())
                     }
-                } else {
-                    addLog("Twitch пока не подтвердил получение $benefitName.")
+                    ClaimDropStatus.ALREADY_CLAIMED -> {
+                        addLog("Дроп «$benefitName» уже был получен ранее.")
+                        updateCampaignsInState(gql.fetchCampaigns())
+                    }
+                    ClaimDropStatus.FAILED -> {
+                        addLog("Twitch пока не подтвердил получение $benefitName.")
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: InvalidTwitchTokenException) {
+                handleAuthExpired(e.message)
             } catch (e: Exception) {
                 addLog("Ошибка при получении $benefitName: ${e.message}")
             }
@@ -231,16 +316,22 @@ object MinerRepository {
                 val deviceId = AuthStorage(context).getOrCreateDeviceId()
                 val gql = TwitchGqlClient(session, deviceId, ::addLog)
                 GqlRegistry.syncFromDevilXd(TwitchAuthApi.httpClient, force = false, log = ::addLog)
-                val campaigns = gql.fetchCampaigns()
                 _state.update {
                     it.copy(
-                        campaigns = campaigns,
-                        lastCampaignsFetchMs = System.currentTimeMillis()
+                        lastGqlSyncMs = GqlRegistry.lastSyncMs,
+                        gqlSyncStatusText = GqlRegistry.syncStatusText
                     )
                 }
+                val campaigns = gql.fetchCampaigns()
+                updateCampaignsInState(campaigns)
                 addLog("Загружено кампаний: ${campaigns.size} (активных с дропами: ${campaigns.count { c -> c.isActive && c.hasUnclaimedDrops }}).")
+                if (_state.value.isRunning) {
+                    wakeUpNow()
+                }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: InvalidTwitchTokenException) {
+                handleAuthExpired(e.message)
             } catch (e: Exception) {
                 addLog("Ошибка загрузки кампаний: ${e.message}")
             } finally {
@@ -249,34 +340,110 @@ object MinerRepository {
         }
     }
 
+    fun pauseMiningByUser() {
+        _state.update { it.copy(isUserPaused = true) }
+        stopMining()
+    }
+
+    fun markResumedByUser() {
+        _state.update { it.copy(isUserPaused = false, isAuthExpired = false) }
+    }
+
+    fun resetSessionOnLogout() {
+        stopMining()
+        channelCooldowns.clear()
+        reapplyPrioritiesRequested = false
+        preferredChannelLogin = null
+        _state.update {
+            it.copy(
+                isUserPaused = false,
+                isAuthExpired = false,
+                statusText = "Подготовка...",
+                activeChannelLogin = null,
+                activeChannelViewers = 0,
+                activeGameName = null,
+                activeCampaign = null,
+                activeDrop = null,
+                channels = emptyList(),
+                campaigns = emptyList(),
+                claimedSessionCount = 0,
+                lastClaimedTitle = "",
+                lastClaimedBody = "",
+                lastCampaignsFetchMs = 0L,
+                isRefreshing = false,
+                logs = emptyList()
+            )
+        }
+    }
+
     fun startMining(context: Context, session: TwitchSession) {
         initPreferences(context)
         if (minerJob?.isActive == true) return
 
         val deviceId = AuthStorage(context).getOrCreateDeviceId()
-        _state.update { it.copy(isRunning = true, statusText = "Запуск майнера...") }
+        _state.update {
+            it.copy(
+                isRunning = true,
+                isUserPaused = false,
+                isAuthExpired = false,
+                statusText = "Запуск майнера..."
+            )
+        }
 
         minerJob = scope.launch {
             val gql = TwitchGqlClient(session, deviceId, ::addLog)
             var consecutiveErrors = 0
+            var loggedOfflineWait = false
+
             try {
                 addLog("Майнер запущен (${session.login}).")
                 GqlRegistry.syncFromDevilXd(TwitchAuthApi.httpClient, force = false, log = ::addLog)
+                _state.update {
+                    it.copy(
+                        lastGqlSyncMs = GqlRegistry.lastSyncMs,
+                        gqlSyncStatusText = GqlRegistry.syncStatusText
+                    )
+                }
 
                 var firstLoop = true
                 while (isActive) {
                     try {
-                        val requestedLogin = preferredChannelLogin
-                        if (!requestedLogin.isNullOrBlank()) {
-                            preferredChannelLogin = null
-                            val curCamp = _state.value.activeCampaign
-                            val cachedStream = _state.value.channels.firstOrNull {
-                                it.channelLogin.equals(requestedLogin, ignoreCase = true)
+                        if (!_state.value.isNetworkAvailable) {
+                            _state.update {
+                                it.copy(
+                                    statusText = "Нет подключения к интернету",
+                                    activeChannelLogin = null,
+                                    activeChannelViewers = 0
+                                )
                             }
-                            if (curCamp != null && cachedStream != null && curCamp.isActive && curCamp.hasUnclaimedDrops) {
-                                consecutiveErrors = 0
-                                mineStreamSession(gql, curCamp, cachedStream, isConfirmedCampaign = true)
-                                continue
+                            if (!loggedOfflineWait) {
+                                addLog("Ожидаю восстановление интернета...")
+                                loggedOfflineWait = true
+                            }
+                            waitWithWakeUp(60_000L)
+                            continue
+                        }
+                        loggedOfflineWait = false
+
+                        val nowClean = System.currentTimeMillis()
+                        channelCooldowns.entries.removeAll { it.value <= nowClean }
+
+                        if (reapplyPrioritiesRequested) {
+                            reapplyPrioritiesRequested = false
+                            preferredChannelLogin = null
+                        } else {
+                            val requestedLogin = preferredChannelLogin
+                            if (!requestedLogin.isNullOrBlank()) {
+                                preferredChannelLogin = null
+                                val curCamp = _state.value.activeCampaign
+                                val cachedStream = _state.value.channels.firstOrNull {
+                                    it.channelLogin.equals(requestedLogin, ignoreCase = true)
+                                }
+                                if (curCamp != null && cachedStream != null && curCamp.isActive && curCamp.hasUnclaimedDrops) {
+                                    consecutiveErrors = 0
+                                    mineStreamSession(gql, curCamp, cachedStream, isConfirmedCampaign = false)
+                                    continue
+                                }
                             }
                         }
 
@@ -287,10 +454,8 @@ object MinerRepository {
                         } else {
                             _state.update { it.copy(statusText = "Загрузка кампаний...") }
                             val loaded = gql.fetchCampaigns()
-                            _state.update {
-                                it.copy(campaigns = loaded, lastCampaignsFetchMs = System.currentTimeMillis())
-                            }
-                            loaded
+                            updateCampaignsInState(loaded)
+                            _state.value.campaigns
                         }
                         firstLoop = false
 
@@ -300,13 +465,13 @@ object MinerRepository {
                                 gql.fetchCampaigns()
                             } catch (e: CancellationException) {
                                 throw e
+                            } catch (e: InvalidTwitchTokenException) {
+                                throw e
                             } catch (_: Exception) {
                                 null
                             }
                             if (updatedAfterClaim != null) {
-                                _state.update {
-                                    it.copy(campaigns = updatedAfterClaim, lastCampaignsFetchMs = System.currentTimeMillis())
-                                }
+                                updateCampaignsInState(updatedAfterClaim)
                             }
                         }
 
@@ -325,7 +490,7 @@ object MinerRepository {
                             }
                             consecutiveErrors = 0
                             addLog("Нет доступных активных кампаний. Следующая проверка через 5 мин.")
-                            delay(5 * 60_000L)
+                            waitWithWakeUp(5 * 60_000L)
                             continue
                         }
 
@@ -338,12 +503,20 @@ object MinerRepository {
                         var selectedStream: LiveStreamCandidate? = null
                         var selectedIsConfirmed = false
                         var foundStreams: List<LiveStreamCandidate> = emptyList()
+
+                        var backupCampaign: DropCampaignUi? = null
+                        var backupStream: LiveStreamCandidate? = null
+                        var backupStreams: List<LiveStreamCandidate> = emptyList()
+                        var backupLogMessage: String? = null
+
                         val now = System.currentTimeMillis()
 
                         for (camp in orderedCampaigns) {
                             val streams = try {
                                 gql.fetchLiveStreamsForCampaign(camp)
                             } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: InvalidTwitchTokenException) {
                                 throw e
                             } catch (e: Exception) {
                                 addLog("Ошибка поиска каналов (${camp.gameName}): ${e.message}")
@@ -357,13 +530,18 @@ object MinerRepository {
                             val eligibleStreams = streams.filter { (channelCooldowns[it.channelId] ?: 0L) <= now }
                             if (eligibleStreams.isEmpty()) continue
 
+                            val candidateSlice = eligibleStreams.take(12)
+                            val availMap = gql.fetchChannelsAvailableCampaignIdsBatch(
+                                candidateSlice.map { it.channelId }
+                            )
+
                             var confirmedStream: LiveStreamCandidate? = null
                             var subOrEmptyFallback: LiveStreamCandidate? = null
                             var subMaskedCount = 0
                             var otherCampaignFallback: LiveStreamCandidate? = null
 
-                            for (s in eligibleStreams.take(12)) {
-                                val activeIds = gql.fetchChannelAvailableCampaignIds(s.channelId)
+                            for (s in candidateSlice) {
+                                val activeIds = availMap[s.channelId]
                                 if (activeIds != null && camp.id in activeIds) {
                                     confirmedStream = s
                                     break
@@ -388,27 +566,32 @@ object MinerRepository {
                                 break
                             }
 
-                            if (subOrEmptyFallback != null) {
-                                selectedCampaign = camp
-                                selectedStream = subOrEmptyFallback
-                                selectedIsConfirmed = false
-                                foundStreams = streams
-                                if (subMaskedCount > 0) {
-                                    addLog("${subOrEmptyFallback.channelLogin}: API показал только подписочные дропы — проверяю обычные (${camp.gameName}).")
-                                } else {
-                                    addLog("${subOrEmptyFallback.channelLogin}: статус кампании не подтверждён API — проверяю прогресс (${camp.gameName}).")
+                            if (backupCampaign == null) {
+                                if (subOrEmptyFallback != null) {
+                                    backupCampaign = camp
+                                    backupStream = subOrEmptyFallback
+                                    backupStreams = streams
+                                    backupLogMessage = if (subMaskedCount > 0) {
+                                        "${subOrEmptyFallback.channelLogin}: API показал только подписочные дропы — проверяю обычные (${camp.gameName})."
+                                    } else {
+                                        "${subOrEmptyFallback.channelLogin}: статус кампании не подтверждён API — проверяю прогресс (${camp.gameName})."
+                                    }
+                                } else if (otherCampaignFallback != null) {
+                                    backupCampaign = camp
+                                    backupStream = otherCampaignFallback
+                                    backupStreams = streams
+                                    backupLogMessage =
+                                        "${otherCampaignFallback.channelLogin}: API вернул другую кампанию — проверяю прогресс (${camp.gameName})."
                                 }
-                                break
                             }
+                        }
 
-                            if (otherCampaignFallback != null) {
-                                selectedCampaign = camp
-                                selectedStream = otherCampaignFallback
-                                selectedIsConfirmed = false
-                                foundStreams = streams
-                                addLog("${otherCampaignFallback.channelLogin}: API вернул другую кампанию — проверяю прогресс (${camp.gameName}).")
-                                break
-                            }
+                        if (selectedCampaign == null && backupCampaign != null && backupStream != null) {
+                            selectedCampaign = backupCampaign
+                            selectedStream = backupStream
+                            selectedIsConfirmed = false
+                            foundStreams = backupStreams
+                            backupLogMessage?.let { addLog(it) }
                         }
 
                         _state.update { it.copy(channels = foundStreams) }
@@ -427,7 +610,7 @@ object MinerRepository {
                             }
                             consecutiveErrors = 0
                             addLog("Сейчас нет живых стримов с активными дропами. Пауза 2 мин.")
-                            delay(2 * 60_000L)
+                            waitWithWakeUp(2 * 60_000L)
                             continue
                         }
 
@@ -435,6 +618,9 @@ object MinerRepository {
                         mineStreamSession(gql, selectedCampaign, selectedStream, selectedIsConfirmed)
                     } catch (e: CancellationException) {
                         throw e
+                    } catch (e: InvalidTwitchTokenException) {
+                        handleAuthExpired(e.message)
+                        return@launch
                     } catch (e: Exception) {
                         consecutiveErrors++
                         firstLoop = false
@@ -450,17 +636,18 @@ object MinerRepository {
                                 activeChannelViewers = 0
                             )
                         }
-                        delay(retryDelaySec * 1000L)
+                        waitWithWakeUp(retryDelaySec * 1000L)
                     }
                 }
             } catch (_: CancellationException) {
                 addLog("Майнер остановлен.")
             } finally {
                 switchSignal = null
-                _state.update {
-                    it.copy(
+                waitSignal = null
+                _state.update { cur ->
+                    cur.copy(
                         isRunning = false,
-                        statusText = "Остановлен",
+                        statusText = if (cur.isAuthExpired) "Сессия истекла — войдите снова" else "Остановлен",
                         activeChannelLogin = null,
                         activeChannelViewers = 0
                     )
@@ -472,15 +659,84 @@ object MinerRepository {
     fun stopMining() {
         switchSignal?.complete(Unit)
         switchSignal = null
+        waitSignal?.complete(Unit)
+        waitSignal = null
         preferredChannelLogin = null
+        reapplyPrioritiesRequested = false
         minerJob?.cancel()
         minerJob = null
+        _state.update { cur ->
+            cur.copy(
+                isRunning = false,
+                statusText = if (cur.isAuthExpired) "Сессия истекла — войдите снова" else "Остановлен",
+                activeChannelLogin = null,
+                activeChannelViewers = 0
+            )
+        }
+    }
+
+    private fun handleAuthExpired(detail: String?) {
+        addLog("Ошибка авторизации Twitch: ${detail ?: "токен истёк или отозван"}. Требуется повторный вход.")
         _state.update {
             it.copy(
                 isRunning = false,
-                statusText = "Остановлен",
+                isAuthExpired = true,
+                statusText = "Сессия истекла — войдите снова",
                 activeChannelLogin = null,
                 activeChannelViewers = 0
+            )
+        }
+        minerJob?.cancel()
+        minerJob = null
+    }
+
+    private suspend fun waitWithWakeUp(durationMs: Long) {
+        val signal = CompletableDeferred<Unit>()
+        waitSignal = signal
+        withTimeoutOrNull(durationMs) { signal.await() }
+        if (waitSignal === signal) waitSignal = null
+    }
+
+    private fun updateCampaignsInState(loaded: List<DropCampaignUi>) {
+        _state.update { state ->
+            val oldByCampId = state.campaigns.associateBy { it.id }
+            val merged = loaded.map { newCamp ->
+                val oldCamp = oldByCampId[newCamp.id]
+                if (oldCamp == null) {
+                    newCamp
+                } else {
+                    val oldDropsById = oldCamp.drops.associateBy { it.id }
+                    val mergedDrops = newCamp.drops.map { newDrop ->
+                        val oldDrop = oldDropsById[newDrop.id]
+                        val activeMatch = if (state.activeDrop?.id == newDrop.id) state.activeDrop else null
+                        val bestOldMin = maxOf(oldDrop?.currentMinutes ?: 0, activeMatch?.currentMinutes ?: 0)
+                        val claimed = newDrop.isClaimed || (oldDrop?.isClaimed == true) || (activeMatch?.isClaimed == true)
+                        newDrop.copy(
+                            currentMinutes = if (claimed && newDrop.requiredMinutes > 0) {
+                                maxOf(newDrop.requiredMinutes, bestOldMin, newDrop.currentMinutes)
+                            } else {
+                                maxOf(newDrop.currentMinutes, bestOldMin)
+                            },
+                            isClaimed = claimed,
+                            dropInstanceId = newDrop.dropInstanceId ?: oldDrop?.dropInstanceId ?: activeMatch?.dropInstanceId
+                        )
+                    }
+                    newCamp.copy(drops = mergedDrops)
+                }
+            }
+
+            val updatedActiveCamp = state.activeCampaign?.let { cur ->
+                merged.firstOrNull { it.id == cur.id } ?: cur
+            }
+            val updatedActiveDrop = state.activeDrop?.let { curDrop ->
+                updatedActiveCamp?.drops?.firstOrNull { it.id == curDrop.id } ?: curDrop
+            }
+
+            state.copy(
+                campaigns = merged,
+                activeCampaign = updatedActiveCamp,
+                activeDrop = updatedActiveDrop,
+                lastCampaignsFetchMs = System.currentTimeMillis()
             )
         }
     }
@@ -550,11 +806,36 @@ object MinerRepository {
                 val instanceId = drop.dropInstanceId
                 if (drop.canClaim && !instanceId.isNullOrBlank()) {
                     try {
-                        if (gql.claimDrop(instanceId)) {
-                            recordClaimedDrop(drop.benefitName, camp.gameName)
-                            claimedAny = true
+                        when (gql.claimDropDetailed(instanceId)) {
+                            ClaimDropStatus.CLAIMED -> {
+                                syncDropProgressIntoState(
+                                    camp.id,
+                                    drop.id,
+                                    drop.requiredMinutes,
+                                    drop.requiredMinutes,
+                                    isClaimed = true,
+                                    dropInstanceId = instanceId
+                                )
+                                recordClaimedDrop(drop.benefitName, camp.gameName)
+                                claimedAny = true
+                            }
+                            ClaimDropStatus.ALREADY_CLAIMED -> {
+                                syncDropProgressIntoState(
+                                    camp.id,
+                                    drop.id,
+                                    drop.requiredMinutes,
+                                    drop.requiredMinutes,
+                                    isClaimed = true,
+                                    dropInstanceId = instanceId
+                                )
+                                addLog("Дроп «${drop.benefitName}» уже был забран ранее.")
+                                claimedAny = true
+                            }
+                            ClaimDropStatus.FAILED -> Unit
                         }
                     } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: InvalidTwitchTokenException) {
                         throw e
                     } catch (e: Exception) {
                         addLog("Не удалось забрать ${drop.benefitName}: ${e.message}")
@@ -650,7 +931,7 @@ object MinerRepository {
         var playlistUrl = gql.getLowestStreamPlaylistUrl(stream.channelLogin) ?: run {
             addLog("Не удалось получить поток ${stream.channelLogin}, ищу другой канал...")
             channelCooldowns[stream.channelId] = System.currentTimeMillis() + 5 * 60_000L
-            delay(10_000)
+            delay(5_000)
             return
         }
 
@@ -675,7 +956,8 @@ object MinerRepository {
         val sessionStartMs = System.currentTimeMillis()
 
         while (System.currentTimeMillis() - sessionStartMs < 20 * 60_000L) {
-            if (!preferredChannelLogin.isNullOrBlank()) return
+            if (!preferredChannelLogin.isNullOrBlank() || reapplyPrioritiesRequested) return
+            if (!_state.value.isNetworkAvailable) return
 
             val chunksSent = gql.sendWatchHeartbeat(playlistUrl, seenChunks)
             if (chunksSent <= 0) {
@@ -693,7 +975,7 @@ object MinerRepository {
                 seenChunks.clear()
                 loggedChunksOnce = false
             } else if (!loggedChunksOnce) {
-                addLog("Просмотр подтверждён (HEAD x$chunksSent чанков).")
+                addLog("Просмотр подтверждён (HEAD чанк актуален).")
                 loggedChunksOnce = true
             }
 
