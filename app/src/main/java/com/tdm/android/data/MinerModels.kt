@@ -144,6 +144,9 @@ data class LiveStreamCandidate(
 
 data class MinerUiState(
     val isRunning: Boolean = false,
+    val isUserPaused: Boolean = false,
+    val isNetworkAvailable: Boolean = true,
+    val isAuthExpired: Boolean = false,
     val statusText: String = "Подготовка...",
     val activeChannelLogin: String? = null,
     val activeChannelViewers: Int = 0,
@@ -164,6 +167,8 @@ data class MinerUiState(
     val lastClaimedTitle: String = "",
     val lastClaimedBody: String = "",
     val lastCampaignsFetchMs: Long = 0L,
+    val lastGqlSyncMs: Long = 0L,
+    val gqlSyncStatusText: String = "Встроенные хеши",
     val logs: List<String> = emptyList(),
     val isRefreshing: Boolean = false
 )
