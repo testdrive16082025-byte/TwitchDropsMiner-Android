@@ -975,12 +975,14 @@ object MinerRepository {
                 seenChunks.clear()
                 loggedChunksOnce = false
             } else if (!loggedChunksOnce) {
-                addLog("Просмотр подтверждён (HEAD чанк актуален).")
+                addLog("Просмотр подтверждён (HEAD x$chunksSent чанков).")
                 loggedChunksOnce = true
             }
 
             tick++
+            var checkedInventoryThisTick = false
             val activeDropSnap = currentDrop
+
             if (tick % 3 == 0 && activeDropSnap != null) {
                 val progress = gql.fetchCurrentDrop(stream.channelId)
                 if (progress != null) {
@@ -1056,11 +1058,42 @@ object MinerRepository {
                             }
                         }
                     }
+                } else {
+                    checkedInventoryThisTick = true
+                    val invSnap = gql.fetchDropProgressFromInventory(currentCampaign.id, activeDropSnap.id)
+                    if (invSnap != null) {
+                        val updatedMinutes = maxOf(activeDropSnap.currentMinutes, invSnap.currentMinutes)
+                        if (updatedMinutes > lastMinutes) {
+                            lastMinutes = updatedMinutes
+                            hasAnyProgressInSession = true
+                            lastProgressChangeMs = System.currentTimeMillis()
+                            addLog("Инвентарь «${activeDropSnap.benefitName}»: $updatedMinutes/${activeDropSnap.requiredMinutes} мин")
+                        }
+                        val nextDropState = activeDropSnap.copy(
+                            currentMinutes = updatedMinutes,
+                            isClaimed = invSnap.isClaimed,
+                            dropInstanceId = invSnap.dropInstanceId ?: activeDropSnap.dropInstanceId
+                        )
+                        currentDrop = nextDropState
+                        _state.update { it.copy(activeDrop = nextDropState) }
+                        syncDropProgressIntoState(
+                            currentCampaign.id,
+                            activeDropSnap.id,
+                            updatedMinutes,
+                            activeDropSnap.requiredMinutes,
+                            invSnap.isClaimed,
+                            invSnap.dropInstanceId
+                        )
+                        if (invSnap.isClaimed || (nextDropState.requiredMinutes > 0 && nextDropState.currentMinutes >= nextDropState.requiredMinutes)) {
+                            addLog("Дроп выполнен! Обновляю и забираю...")
+                            return
+                        }
+                    }
                 }
             }
 
             val dropForInv = currentDrop
-            if (tick % 6 == 0 && dropForInv != null) {
+            if (tick % 6 == 0 && !checkedInventoryThisTick && dropForInv != null) {
                 val invSnap = gql.fetchDropProgressFromInventory(currentCampaign.id, dropForInv.id)
                 if (invSnap != null) {
                     val updatedMinutes = maxOf(dropForInv.currentMinutes, invSnap.currentMinutes)
