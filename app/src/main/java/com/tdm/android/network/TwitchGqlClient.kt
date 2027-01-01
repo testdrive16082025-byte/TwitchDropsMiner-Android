@@ -24,6 +24,7 @@ import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import java.net.URLEncoder
 import java.time.Instant
 
@@ -38,6 +39,12 @@ data class DropProgressSnapshot(
     val isClaimed: Boolean,
     val dropInstanceId: String?
 )
+
+enum class ClaimDropStatus {
+    CLAIMED,
+    ALREADY_CLAIMED,
+    FAILED
+}
 
 private data class ClaimedBenefitEntry(
     val benefitId: String,
@@ -105,17 +112,17 @@ class TwitchGqlClient(
         respObj
     }
 
-    suspend fun gqlBatch(
+    suspend fun gqlBatchAligned(
         items: List<Pair<String, JsonObject>>,
         allowRetry: Boolean = true
-    ): List<JsonObject> = withContext(Dispatchers.IO) {
+    ): List<JsonObject?> = withContext(Dispatchers.IO) {
         if (items.isEmpty()) return@withContext emptyList()
         val arrayPayload = buildJsonArray {
             items.forEach { (k, v) -> add(buildOperationJson(k, v)) }
         }.toString()
 
         val respArr = executeRawGql(arrayPayload).asArr()
-            ?: return@withContext emptyList()
+            ?: return@withContext List(items.size) { null }
 
         val hasNotFound = respArr.any { elem ->
             elem.asObj()?.get("errors").asArr()?.any { err ->
@@ -125,30 +132,60 @@ class TwitchGqlClient(
         if (allowRetry && hasNotFound) {
             log("Batch GQL: PersistedQueryNotFound — обновляю хеши с GitHub DevilXD...")
             GqlRegistry.syncFromDevilXd(client, force = true, log = log)
-            return@withContext gqlBatch(items, allowRetry = false)
+            return@withContext gqlBatchAligned(items, allowRetry = false)
         }
 
-        respArr.mapNotNull { it.asObj() }
+        respArr.map { it.asObj() }
     }
 
-    private fun executeRawGql(jsonBody: String): JsonElement {
-        val request = Request.Builder()
-            .url("https://gql.twitch.tv/gql")
-            .header("Client-Id", TwitchAuthApi.ANDROID_APP_CLIENT_ID)
-            .header("Authorization", "OAuth ${session.accessToken}")
-            .header("X-Device-Id", deviceId)
-            .header("User-Agent", GqlRegistry.androidUserAgent)
-            .header("Accept", "*/*")
-            .post(jsonBody.toRequestBody(jsonMediaType))
-            .build()
+    suspend fun gqlBatch(
+        items: List<Pair<String, JsonObject>>,
+        allowRetry: Boolean = true
+    ): List<JsonObject> = gqlBatchAligned(items, allowRetry).filterNotNull()
 
-        client.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code} от GQL: ${body.take(180)}")
+    private suspend fun executeRawGql(jsonBody: String): JsonElement {
+        val retryDelays = longArrayOf(1500L, 3000L)
+        var lastException: Exception? = null
+
+        for (attempt in 0..retryDelays.size) {
+            val request = Request.Builder()
+                .url("https://gql.twitch.tv/gql")
+                .header("Client-Id", TwitchAuthApi.ANDROID_APP_CLIENT_ID)
+                .header("Authorization", "OAuth ${session.accessToken}")
+                .header("X-Device-Id", deviceId)
+                .header("User-Agent", GqlRegistry.androidUserAgent)
+                .header("Accept", "*/*")
+                .post(jsonBody.toRequestBody(jsonMediaType))
+                .build()
+
+            try {
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (response.code == 401) {
+                        throw InvalidTwitchTokenException("Сессия Twitch истекла или отозвана (HTTP 401)")
+                    }
+                    if (response.code in intArrayOf(429, 502, 503, 504) && attempt < retryDelays.size) {
+                        lastException = IllegalStateException("HTTP ${response.code} от GQL")
+                    } else if (!response.isSuccessful) {
+                        throw IllegalStateException("HTTP ${response.code} от GQL: ${body.take(180)}")
+                    } else {
+                        return json.parseToJsonElement(body)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: InvalidTwitchTokenException) {
+                throw e
+            } catch (e: IOException) {
+                lastException = e
+                if (attempt >= retryDelays.size) throw e
             }
-            return json.parseToJsonElement(body)
+
+            if (attempt < retryDelays.size) {
+                delay(retryDelays[attempt])
+            }
         }
+        throw lastException ?: IllegalStateException("Не удалось выполнить GQL-запрос")
     }
 
     suspend fun fetchCampaigns(): List<DropCampaignUi> {
@@ -384,12 +421,14 @@ class TwitchGqlClient(
             null
         } catch (e: CancellationException) {
             throw e
+        } catch (e: InvalidTwitchTokenException) {
+            throw e
         } catch (_: Exception) {
             null
         }
     }
 
-    suspend fun claimDrop(dropInstanceId: String): Boolean {
+    suspend fun claimDropDetailed(dropInstanceId: String): ClaimDropStatus {
         val vars = buildJsonObject {
             put("input", buildJsonObject {
                 put("dropInstanceID", dropInstanceId)
@@ -399,8 +438,15 @@ class TwitchGqlClient(
         val status = resp["data"].asObj()
             ?.get("claimDropRewards").asObj()
             ?.get("status").asStr()
-        return status == "ELIGIBLE_FOR_ALL" || status == "DROP_INSTANCE_ALREADY_CLAIMED"
+        return when (status) {
+            "ELIGIBLE_FOR_ALL" -> ClaimDropStatus.CLAIMED
+            "DROP_INSTANCE_ALREADY_CLAIMED" -> ClaimDropStatus.ALREADY_CLAIMED
+            else -> ClaimDropStatus.FAILED
+        }
     }
+
+    suspend fun claimDrop(dropInstanceId: String): Boolean =
+        claimDropDetailed(dropInstanceId) != ClaimDropStatus.FAILED
 
     suspend fun fetchLiveStreamsForCampaign(campaign: DropCampaignUi): List<LiveStreamCandidate> {
         if (campaign.aclEnabled && campaign.allowedChannels.isNotEmpty()) {
@@ -409,9 +455,9 @@ class TwitchGqlClient(
                 val batch = chunk.map { ch ->
                     "GetStreamInfo" to buildJsonObject { put("channel", ch.login) }
                 }
-                val respList = gqlBatch(batch)
+                val respList = gqlBatchAligned(batch)
                 respList.forEachIndexed { idx, respObj ->
-                    val userObj = respObj["data"].asObj()?.get("user").asObj() ?: return@forEachIndexed
+                    val userObj = respObj?.get("data").asObj()?.get("user").asObj() ?: return@forEachIndexed
                     val streamObj = userObj["stream"].asObj() ?: return@forEachIndexed
                     val bSettings = userObj["broadcastSettings"].asObj()
                     val gameName = bSettings?.get("game").asObj()?.get("displayName").asStr().orEmpty()
@@ -474,6 +520,31 @@ class TwitchGqlClient(
         }
     }
 
+    suspend fun fetchChannelsAvailableCampaignIdsBatch(channelIds: List<String>): Map<String, Set<String>?> {
+        if (channelIds.isEmpty()) return emptyMap()
+        return try {
+            val batch = channelIds.map { cid ->
+                "AvailableDrops" to buildJsonObject { put("channelID", cid) }
+            }
+            val respList = gqlBatchAligned(batch)
+            val result = linkedMapOf<String, Set<String>?>()
+            channelIds.forEachIndexed { idx, cid ->
+                val campaigns = respList.getOrNull(idx)
+                    ?.get("data").asObj()
+                    ?.get("channel").asObj()
+                    ?.get("viewerDropCampaigns").asArr()
+                result[cid] = campaigns?.mapNotNull { it.asObj()?.get("id").asStr() }?.toSet()
+            }
+            result
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: InvalidTwitchTokenException) {
+            throw e
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
     suspend fun fetchChannelAvailableCampaignIds(channelId: String): Set<String>? {
         return try {
             val resp = gqlSingle("AvailableDrops", buildJsonObject { put("channelID", channelId) })
@@ -483,6 +554,8 @@ class TwitchGqlClient(
                 ?: return null
             campaigns.mapNotNull { it.asObj()?.get("id").asStr() }.toSet()
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: InvalidTwitchTokenException) {
             throw e
         } catch (_: Exception) {
             null
@@ -503,6 +576,8 @@ class TwitchGqlClient(
             )
         } catch (e: CancellationException) {
             throw e
+        } catch (e: InvalidTwitchTokenException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -514,6 +589,8 @@ class TwitchGqlClient(
                 gqlSingle("PlaybackAccessToken", buildJsonObject { put("login", channelLogin) })
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: InvalidTwitchTokenException) {
+                throw e
             } catch (_: Exception) {
                 executeRawPlaybackTokenFallback(channelLogin)
             }
@@ -523,7 +600,7 @@ class TwitchGqlClient(
             val value = tokenData["value"].asStr() ?: return@withContext null
             val signature = tokenData["signature"].asStr() ?: return@withContext null
 
-            val encodedValue = URLEncoder.encode(value, "UTF-8")
+            val encodedValue = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
             val masterUrl =
                 "https://usher.ttvnw.net/api/channel/hls/$channelLogin.m3u8" +
                     "?sig=$signature&token=$encodedValue"
@@ -544,13 +621,12 @@ class TwitchGqlClient(
                     log("Поток $channelLogin недоступен: ${body.take(120)}")
                     return@withContext null
                 }
-                val variantUrls = body.lineSequence()
-                    .map { it.trim() }
-                    .filter { it.startsWith("http") }
-                    .toList()
-                variantUrls.lastOrNull()
+
+                parseLowestBandwidthVariant(body)
             }
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: InvalidTwitchTokenException) {
             throw e
         } catch (e: Exception) {
             log("Ошибка получения потока $channelLogin: ${e.message ?: e::class.simpleName}")
@@ -558,7 +634,39 @@ class TwitchGqlClient(
         }
     }
 
-    private fun executeRawPlaybackTokenFallback(channelLogin: String): JsonObject {
+    private fun parseLowestBandwidthVariant(masterM3u8: String): String? {
+        val lines = masterM3u8.lines().map { it.trim() }
+        val variants = mutableListOf<Triple<Boolean, Long, String>>()
+        val fallbackUrls = mutableListOf<String>()
+
+        var lastBandwidth: Long? = null
+        var lastIsAudioOnly = false
+
+        for (line in lines) {
+            if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                val bwMatch = Regex("""BANDWIDTH=(\d+)""").find(line)
+                lastBandwidth = bwMatch?.groupValues?.get(1)?.toLongOrNull()
+                lastIsAudioOnly = line.contains("audio_only", ignoreCase = true)
+            } else if (line.startsWith("http")) {
+                fallbackUrls.add(line)
+                if (lastBandwidth != null) {
+                    variants.add(Triple(lastIsAudioOnly, lastBandwidth, line))
+                }
+                lastBandwidth = null
+                lastIsAudioOnly = false
+            }
+        }
+
+        if (variants.isNotEmpty()) {
+            return variants.minWithOrNull(
+                compareByDescending<Triple<Boolean, Long, String>> { it.first }
+                    .thenBy { it.second }
+            )?.third
+        }
+        return fallbackUrls.lastOrNull()
+    }
+
+    private suspend fun executeRawPlaybackTokenFallback(channelLogin: String): JsonObject {
         val rawPayload = buildJsonObject {
             put("operationName", "PlaybackAccessToken_Template")
             put(
@@ -585,51 +693,59 @@ class TwitchGqlClient(
 
     suspend fun sendWatchHeartbeat(playlistUrl: String, seenChunks: MutableSet<String>): Int = withContext(Dispatchers.IO) {
         try {
-            val listReq = Request.Builder()
-                .url(playlistUrl)
-                .header("User-Agent", GqlRegistry.androidUserAgent)
-                .get()
-                .build()
+            for (attempt in 0..1) {
+                val listReq = Request.Builder()
+                    .url(playlistUrl)
+                    .header("User-Agent", GqlRegistry.androidUserAgent)
+                    .get()
+                    .build()
 
-            val chunks = client.newCall(listReq).execute().use { resp ->
-                if (resp.code >= 400) return@withContext -1
-                val text = resp.body?.string().orEmpty()
-                text.lineSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() && !it.startsWith("#") }
-                    .map { line ->
-                        if (line.startsWith("http")) line
-                        else playlistUrl.substringBeforeLast('/') + "/" + line
-                    }
-                    .toList()
-            }
+                val chunks = client.newCall(listReq).execute().use { resp ->
+                    if (resp.code >= 400) return@withContext -1
+                    val text = resp.body?.string().orEmpty()
+                    text.lineSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && !it.startsWith("#") }
+                        .map { line ->
+                            if (line.startsWith("http")) line
+                            else playlistUrl.substringBeforeLast('/') + "/" + line
+                        }
+                        .toList()
+                }
 
-            if (chunks.isEmpty()) return@withContext -1
+                if (chunks.isEmpty()) return@withContext -1
 
-            val toSend = if (seenChunks.isEmpty()) {
-                chunks.takeLast(3)
-            } else {
-                val fresh = chunks.filter { it !in seenChunks }
-                if (fresh.isNotEmpty()) fresh else listOf(chunks.last())
-            }
-
-            for (chunkUrl in toSend) {
+                val targetChunk = chunks.last()
                 val headReq = Request.Builder()
-                    .url(chunkUrl)
+                    .url(targetChunk)
                     .header("User-Agent", GqlRegistry.androidUserAgent)
                     .head()
                     .build()
 
-                client.newCall(headReq).execute().use { headResp ->
-                    if (headResp.code != 200) {
-                        return@withContext -1
+                val headOk = try {
+                    client.newCall(headReq).execute().use { headResp ->
+                        headResp.code in 200..299
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+
+                if (headOk) {
+                    val freshCount = chunks.count { it !in seenChunks }.coerceAtLeast(1)
+                    if (seenChunks.size > 150) {
+                        seenChunks.retainAll(chunks.toSet())
+                    }
+                    seenChunks.addAll(chunks)
+                    return@withContext freshCount
+                }
+
+                if (attempt == 0) {
+                    delay(1000)
                 }
             }
-
-            if (seenChunks.size > 200) seenChunks.clear()
-            seenChunks.addAll(chunks)
-            toSend.size
+            -1
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
